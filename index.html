@@ -1651,7 +1651,7 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
   );
 }
 
-function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, startTimer, stopTimer, playBeeps }) {
+function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, timerLateSec, startTimer, stopTimer, playBeeps }) {
   const [showPicker, setShowPicker] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [stagAlert, setStagAlert] = useState(null);
@@ -2395,6 +2395,11 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
             <button onClick={() => playBeeps()} title="Tester le son" style={{ background: "#1a1a1a", border: "1px solid #2a2a2a", color: "#888", borderRadius: 6, padding: "5px 8px", fontSize: 12, cursor: "pointer" }}>🔊</button>
           </div>
         </div>
+        {timerDone && timerLateSec > 0 && (
+          <div style={{ marginTop: 8, fontSize: 12, fontWeight: 800, color: "#ffcc00", fontFamily: "monospace" }}>
+            Repos terminé il y a {Math.floor(timerLateSec / 60)}:{String(timerLateSec % 60).padStart(2, "0")} (appli en arrière-plan)
+          </div>
+        )}
         {timerOn && (
           <div style={{ marginTop: 8, background: "#1a1a1a", borderRadius: 4, height: 4, overflow: "hidden" }}>
             <div style={{ width: timerPct + "%", height: "100%", background: timerColor, borderRadius: 4, transition: "width 1s linear" }} />
@@ -3630,6 +3635,9 @@ function IronTraining() {
   const [restTarget, setRestTarget] = useState(105);
   const [timerOn, setTimerOn] = useState(false);
   const [timerDone, setTimerDone] = useState(false);
+  // Retard (en secondes) quand le repos s'est termine pendant que l'appli etait
+  // en arriere-plan (iPhone : la page est mise en pause, le bip ne peut pas partir).
+  const [timerLateSec, setTimerLateSec] = useState(0);
   const [lastSetInfo, setLastSetInfo] = useState(null);
 
   // ── Minuteur de repos + son : gérés ici (composant toujours monté) plutôt que
@@ -3645,14 +3653,14 @@ function IronTraining() {
       if (!audioCtxRef.current) {
         try { audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)(); } catch(e) {}
       }
-      if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+      if (audioCtxRef.current && audioCtxRef.current.state !== "running") {
         audioCtxRef.current.resume().catch(() => {});
       }
     }
     document.addEventListener("touchstart", unlockAudio, { once: true });
     document.addEventListener("click", unlockAudio, { once: true });
     function resumeOnForeground() {
-      if (document.visibilityState === "visible" && audioCtxRef.current && audioCtxRef.current.state === "suspended") {
+      if (document.visibilityState === "visible" && audioCtxRef.current && audioCtxRef.current.state !== "running") {
         audioCtxRef.current.resume().catch(() => {});
       }
     }
@@ -3670,7 +3678,8 @@ function IronTraining() {
     try {
       const ctx = audioCtxRef.current || new (window.AudioContext || window.webkitAudioContext)();
       if (!audioCtxRef.current) audioCtxRef.current = ctx;
-      const resume = ctx.state === "suspended" ? ctx.resume() : Promise.resolve();
+      // iPhone : apres un passage en arriere-plan l'etat peut etre "interrupted" (pas seulement "suspended").
+      const resume = ctx.state !== "running" ? ctx.resume() : Promise.resolve();
       resume.then(() => {
         [0, 200, 400].forEach((delay, i) => {
           const osc = ctx.createOscillator(); const gain = ctx.createGain();
@@ -3691,6 +3700,17 @@ function IronTraining() {
   useEffect(() => { restTargetRef.current = restTarget; }, [restTarget]);
   const timerOnRef = useRef(false);
 
+  // Memo du minuteur en cours (debut + duree), pour le retrouver si l'iPhone
+  // a ferme l'appli en arriere-plan. Cle a part, temporaire : aucune donnee
+  // d'entrainement n'est lue, modifiee ni effacee.
+  const MINUTEUR_KEY = "it3_minuteur_repos";
+  function memoMinuteur(debut, duree) {
+    try {
+      if (debut == null) lsRemoveNs(MINUTEUR_KEY);
+      else lsSetNs(MINUTEUR_KEY, JSON.stringify({ debut: debut, duree: duree }));
+    } catch(e) {}
+  }
+
   function tickTimer() {
     if (restStartRef.current == null) return;
     const elapsed = Math.floor((Date.now() - restStartRef.current) / 1000);
@@ -3700,6 +3720,11 @@ function IronTraining() {
       timerOnRef.current = false;
       setTimerOn(false);
       setTimerDone(true);
+      // Fini depuis plus de 3 s : le repos s'est termine pendant que l'appli
+      // etait en pause. On l'affiche clairement au retour.
+      const retard = elapsed - restTargetRef.current;
+      setTimerLateSec(retard > 3 ? retard : 0);
+      memoMinuteur(null);
       setRestSec(restTargetRef.current);
       playBeeps();
       try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch(e) {}
@@ -3729,8 +3754,9 @@ function IronTraining() {
     if (duration) { setRestTarget(duration); restTargetRef.current = duration; }
     restStartRef.current = Date.now();
     timerOnRef.current = true;
-    setTimerOn(true); setTimerDone(false);
+    setTimerOn(true); setTimerDone(false); setTimerLateSec(0);
     if (exName) setLastSetInfo({ exName, setNum });
+    memoMinuteur(restStartRef.current, restTargetRef.current);
     timerRef.current = setInterval(tickTimer, 1000);
   }
 
@@ -3740,7 +3766,9 @@ function IronTraining() {
     timerOnRef.current = false;
     setTimerOn(false);
     setRestSec(0);
+    setTimerLateSec(0);
     restStartRef.current = null;
+    memoMinuteur(null);
   }
 
   const [seanceStartTime, setSeanceStartTime] = useState(null);
@@ -3757,6 +3785,29 @@ function IronTraining() {
     } catch(e) { lsRemoveNs("it3_current_session"); return null; }
   };
   const [currentSets, setCurrentSets] = useState(readCurrentSets);
+  // Au (re)lancement de l'appli : si un repos etait en cours pendant une seance
+  // en cours (l'iPhone a pu fermer l'appli en arriere-plan), on le reprend
+  // la ou il en est, ou on affiche qu'il est termine. Rien d'autre n'est touche.
+  // Appele une fois le compte connu (hydrateUserState), car la memo est rangee par compte.
+  function restaurerMinuteur() {
+    try {
+      if (timerOnRef.current) return;
+      const brut = lsGetNs(MINUTEUR_KEY);
+      if (!brut) return;
+      const m = JSON.parse(brut);
+      const okSeance = !!readCurrentSets();
+      const ecoule = m && typeof m.debut === "number" ? Math.floor((Date.now() - m.debut) / 1000) : -1;
+      // Memo perime (pas de seance en cours, date incoherente, ou plus de 30 min) : on l'oublie.
+      if (!okSeance || ecoule < 0 || !(m.duree > 0) || ecoule > m.duree + 1800) { memoMinuteur(null); return; }
+      restStartRef.current = m.debut;
+      setRestTarget(m.duree); restTargetRef.current = m.duree;
+      timerOnRef.current = true;
+      setTimerOn(true); setTimerDone(false);
+      clearInterval(timerRef.current);
+      timerRef.current = setInterval(tickTimer, 1000);
+      tickTimer();
+    } catch(e) {}
+  }
   const [sessionRecovered, setSessionRecovered] = useState(() => { try { return !!lsGetNs("it3_current_session"); } catch(e) { return false; } });
   const [routineView, setRoutineView] = useState("list");
   const [routineEditing, setRoutineEditing] = useState(null);
@@ -3777,6 +3828,7 @@ function IronTraining() {
     const cs = readCurrentSets();
     setCurrentSets(prev => (switched ? cs : (prev || cs)));
     setSessionRecovered(!!cs);
+    restaurerMinuteur();
     setTimeout(function() { (typeof syncClassements === "function" && syncClassements("connexion")); }, 0); // choix de muscles : reception puis envoi, en arriere-plan
   }
   useEffect(() => {
@@ -4204,7 +4256,7 @@ function exportData() {
       <div>
         {tab === "home"     && <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />}
         {tab === "routines" && <RoutinesTab routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} view={routineView} setView={setRoutineView} editing={routineEditing} setEditing={setRoutineEditing} />}
-        {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} />}
+        {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} timerLateSec={timerLateSec} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} />}
         {tab === "progress" && (window._isPremium && window._isPremium() ? <ProgressTab sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Indicateurs de progression</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
         {tab === "bilan"    && (window._isPremium && window._isPremium() ? <BilanTab fatigue={fatigue} setFatigue={setFatigue} sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Bilan mensuel & cycle</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
         {tab === "supps"    && <SupplTab supps={supps} setSupps={setSupps} />}
