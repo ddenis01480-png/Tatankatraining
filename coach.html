@@ -320,6 +320,10 @@ var SB_KEY = SB_ENV ? SB_ENV.key : null;
 function _coachOptions() { return (window.TATANKA_ENV && window.TATANKA_ENV.coach) || {}; }
 // Regle unique : ce compte a-t-il le Coach (propositions d'adaptation) ? Page coach.html : toujours (elle n'accepte que les comptes autorises).
 function _aLeCoach() { var e = window.TATANKA_ENV, u = window.currentUser; if (!e || typeof e.coachPour !== "function") return true; return !!(u && u.id && e.coachPour(u.id)); }
+// COACH V4 (moteur 0.21.0) : actif seulement pour un compte qui a le coach ET si l'interrupteur « Coach V4 » de DATA est allume.
+// Eteint (defaut) : l'appli se comporte exactement comme avant. Le reglage reste sur l'appareil, pour ce compte ; rien n'est efface.
+function _coachV4Actif() { try { return _aLeCoach() && typeof lsGetNs === "function" && lsGetNs("it3_coach_v4") === "1"; } catch (e) { return false; } }
+function _coachV4Regler(actif) { try { lsSetNs("it3_coach_v4", actif ? "1" : "0"); } catch (e) {} }
 var STRIPE_MONTHLY = 'https://buy.stripe.com/test_bJe8wRb1s0kcc1l1uQcQU02';
 var STRIPE_YEARLY  = 'https://buy.stripe.com/test_7sY6oJfhI1og1mH3CYcQU04';
 var PACK_MONTHLY = 'https://buy.stripe.com/test_aFa3cxglMgja9TdddycQU07';
@@ -838,6 +842,12 @@ function getProgressionTip(lastSets, sessions, exName, repsTarget, seriesPrevues
   // Coach V2 (moteur 0.12.0, regle 1) : le moteur choisit lui-meme la reference = derniere seance du meme exercice dans la MEME
   // plage, de 28 jours au plus ; sinon, aucun chiffre (« Premiere seance dans cette plage » / « Reference trop ancienne »).
   const CE = coachEngine();
+  // Coach V4 (interrupteur DATA) : si la reference vient de la fourchette d'origine (fourchette temporaire), elle est passee au moteur.
+  if (CE && typeof _coachV4Actif === "function" && _coachV4Actif()) {
+    const o = { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, exercice: exName, chargeAcceptee: chargeAcceptee };
+    if (Array.isArray(lastSets) && lastSets.length && !coachReferenceSeance(sessions, exName, repsTarget || "8-12").sets.length) o.dernieresSeries = lastSets;
+    return coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), o), { v4: true });
+  }
   if (CE) return coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, exercice: exName, chargeAcceptee: chargeAcceptee }));
   if (!lastSets || lastSets.length === 0) return null;
   const validLast = lastSets.filter(s => s.weight && s.reps);
@@ -1102,8 +1112,9 @@ function coachReferenceTexte(b) {
 // Charge en clair : « a 22.5kg », ou « au poids du corps » pour une charge conventionnelle (ex. Mollets debout machine : 1 = poids du corps).
 function coachA(kg, unite) { return unite === "conventionnelle" || unite === "poids_du_corps" || unite === true ? "au poids du corps" : "à " + kg + "kg"; }
 // Affichage d'un conseil du moteur : memes textes, couleurs et icones que le V1.
-function coachConseilAffichage(c) {
+function coachConseilAffichage(c, opts) {
   if (!c) return null;
+  if (opts && opts.v4 && c.action === "augmenter_charge" && !c.chargeConventionnelle) return { color: "#00C853", icon: "+", msg: "✓ HAUT DE FOURCHETTE atteint à " + c.charge + "kg · le coach V4 t'indique la charge suivante dans « Propositions du Coach » (accueil)" };
   const note = c.rir && c.rir.note === "pousser" ? " · RIR élevé → pousse plus fort" : c.rir && c.rir.note === "prudence" ? " · RIR faible → sois prudent" : "";
   // 0.19.0 : seance qui suit une hausse de charge : simple information, jamais un blocage.
   const ah = c.apresHausse, noteH = !ah ? "" : ah.evaluation === "trop_lourde_probable" ? " · Sous " + c.fourchette.min + " reps avec un RIR faible : la charge est peut-être trop lourde"
@@ -1726,7 +1737,10 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
         const progExRef2 = PROGRAMME.flatMap(r => r.exercises).find(e => e.name === ex.name);
         // Regle 1 (moteur 0.12.0) : charges pre-remplies depuis la derniere seance du meme exercice dans la MEME plage (28 j max).
         const refS = coachReferenceSeance(sessions, ex.name, ex.repsTarget || (progExRef2 && progExRef2.repsTarget) || "8-12");
-        const lastSets = refS.sets;
+        // Coach V4 : fourchette temporaire sans seance encore faite dedans -> reference prise dans la fourchette d'origine.
+        const refO = _coachV4Actif() && ex.fourchetteOrigine && !refS.sets.length ? coachReferenceSeance(sessions, ex.name, ex.fourchetteOrigine) : null;
+        const refU = refO && refO.sets.length ? refO : refS;
+        const lastSets = refU.sets;
         // Coach 0.18.0 : charge d'une proposition ACCEPTEE par l'utilisateur, jusqu'a la premiere seance faite avec cet exercice apres l'acceptation.
         const CEc = coachEngine(), chargeCoach = CEc && typeof CEc.chargeCibleActive === "function" ? CEc.chargeCibleActive(ex, sessions, { normaliserNom: cleExercice }) : null;
         // 0.19.0 : apres une hausse acceptee, cible de repetitions = bas de la fourchette de CET exercice (champ a part, jamais recopie dans les reps faites).
@@ -1734,7 +1748,7 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
         const repsCibleCoach = fCoach && fCoach.type === "reps" ? fCoach.min : null;
         return {
           ...(chargeCoach !== null ? { chargeAcceptee: chargeCoach } : {}),
-          name: ex.name, repsTarget: ex.repsTarget || (progExRef2 && progExRef2.repsTarget) || "8-12", note: ex.note || (progExRef2 && progExRef2.note) || "", userNote: "", rest: ex.rest || 90, warmupSets: ex.warmupSets || (progExRef2 && progExRef2.warmupSets) || 0, warmupLabel: ex.warmupLabel || (progExRef2 && progExRef2.warmupLabel) || "", lastSets, lastSetsDate: refS.date, ...(estActivation(ex) ? { activation: true } : {}),
+          name: ex.name, repsTarget: ex.repsTarget || (progExRef2 && progExRef2.repsTarget) || "8-12", note: ex.note || (progExRef2 && progExRef2.note) || "", userNote: "", rest: ex.rest || 90, warmupSets: ex.warmupSets || (progExRef2 && progExRef2.warmupSets) || 0, warmupLabel: ex.warmupLabel || (progExRef2 && progExRef2.warmupLabel) || "", lastSets, lastSetsDate: refS.date, ...(estActivation(ex) ? { activation: true } : {}), ...(refU !== refS ? { lastSetsDate: refU.date } : {}),
           sets: Array.from({ length: ex.sets || 3 }, (_, i) => ({
             weight: chargeCoach !== null ? String(chargeCoach) : (lastSets[i] && lastSets[i].weight) || (lastSets[0] && lastSets[0].weight) || "", reps: "",
             ...(repsCibleCoach !== null ? { repsCible: repsCibleCoach } : {}),
@@ -2543,9 +2557,20 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
                         <option value="">RIR ?</option>
                         {[0,1,2,3,4,5].map(r => <option key={r} value={String(r)}>RIR {r}</option>)}
                       </select>
+                      {(() => {
+                        // Coach V4 (interrupteur DATA) : RIR vise selon la place de la serie et des reps dans la fourchette.
+                        const CEv = _coachV4Actif() ? coachEngine() : null;
+                        if (CEv && typeof CEv.rirViseV4 === "function" && !estActivation(ex)) {
+                          const rv = parseInt(s.reps) || parseInt(s.repsCible) || (ref && parseInt(ref.reps)) || null;
+                          const v = CEv.rirViseV4(si + 1, ex.sets.length, rv, ex.repsTarget || "");
+                          return <span style={{ fontSize: 8, color: "#4FC3F7", fontFamily: "monospace", textAlign: "center", lineHeight: 1 }}>visé {String(v).replace(".", ",")}</span>;
+                        }
+                        return null;
+                      })() || (<>
                       {parseRir(s.rirCible) !== null && (
                         <span style={{ fontSize: 8, color: "#4FC3F7", fontFamily: "monospace", textAlign: "center", lineHeight: 1 }}>cible {parseRir(s.rirCible)}</span>
                       )}
+                      </>)}
                     </div>
                     <button onClick={() => markSetDone(exIdx, si)} style={{
                       background: s.done ? "#1a3a1a" : "#1a1a1a",
@@ -2996,25 +3021,57 @@ function decisionCoach(CE, p, statut, routinesAffichees, le) {
   _ecrireVerifie(KEYS.coachDecisions, d);
   return { ok: true, routines: routines, decisions: d, texte: statut === "acceptee" ? "Programme mis à jour : " + p.titre + "." : "Proposition écartée." };
 }
+// COACH V4 : annuler une decision acceptee. Le programme actuel est d'abord archive ; puis, pour le SEUL exercice concerne, la
+// fourchette, la charge proposee et les series reprennent leur valeur de la version archivee au moment de l'acceptation.
+// Les seances faites entre-temps ne sont jamais touchees. Au moindre echec, rien n'est modifie.
+function annulerDecisionCoach(CE, id, le) {
+  const echec = { ok: false, texte: "Annulation impossible : rien n'a été modifié." };
+  if (!CE || typeof CE.annulerDecision !== "function" || !_canWriteUserData()) return echec;
+  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [];
+  const v = versions.filter(x => x && x.proposition === id).slice(-1)[0], d = (load(KEYS.coachDecisions) || { decisions: {} }).decisions[id];
+  if (!v || !Array.isArray(v.routines) || !d || d.statut !== "acceptee") return echec;
+  const actuelles = load(KEYS.routines) || [], out = JSON.parse(JSON.stringify(actuelles)), CHAMPS = ["repsTarget", "chargeCible", "chargeCibleLe", "fourchetteOrigine", "chargeSuivanteV4", "sets"];
+  let n = 0;
+  v.routines.forEach(ra => { const rc = out.find(x => x && String(x.id) === String(ra.id)); if (!rc || !Array.isArray(ra.exercises)) return;
+    ra.exercises.forEach((ea, i) => { const ec = rc.exercises && rc.exercises[i]; if (!ea || !ec || cleExercice(ea.name) !== d.exercice || cleExercice(ec.name) !== d.exercice) return;
+      CHAMPS.forEach(k => { if (ea[k] === undefined) delete ec[k]; else ec[k] = ea[k]; }); n++; }); });
+  if (!n) return echec;
+  if (!_ecrireVerifie(KEYS.routinesHistorique, { version: 1, versions: versions.concat([{ le: le, proposition: id + "|annulation", routines: actuelles }]) })) return echec;
+  if (!_ecrireVerifie(KEYS.routines, out)) return echec;
+  const a = CE.annulerDecision(load(KEYS.coachDecisions), id, le); if (a.ok) _ecrireVerifie(KEYS.coachDecisions, a.decisions);
+  return { ok: true, routines: out, decisions: a.decisions, texte: "Décision annulée : « " + (d.titre || d.exercice) + " ». Ton programme d'avant est remis pour cet exercice." };
+}
+const V4_LIBELLES = { reprise: "reprise après hausse", montee: "montée", haut_atteint: "haut de fourchette" };
+const V4_TENDANCES = { hausse: "force en hausse", baisse: "capacité en baisse", stable: "stable", incertaine: "incertaine", non_mesuree: "non mesurée" };
 // PROPOSITIONS DU COACH (moteur 0.18.0). Le moteur calcule tout ; ici, seulement « Accepter » ou « Refuser ».
 // Accepter : l'ancien programme est d'abord ARCHIVE (it3_routines_historique, jamais efface), puis le nouveau est enregistre et relu.
 // Si le programme a change depuis la proposition, rien n'est modifie. Rien n'est jamais applique sans le choix de l'utilisateur.
 function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
   const [decisions, setDecisions] = useState(() => load(KEYS.coachDecisions));
   const [message, setMessage] = useState(null);
-  const CE = coachEngine();
+  const [voirV4, setVoirV4] = useState(false);
+  const CE = coachEngine(), v4 = _coachV4Actif();
   // 0.20.0 : calcul refait seulement quand les seances, le programme, la fatigue ou les decisions changent (reference sur un an).
   const optsM = optionsMuscles(CE), cleChoix = JSON.stringify(optsM.classements || null);
   const res = React.useMemo(() => {
     if (!CE || typeof CE.propositionsAdaptation !== "function") return null;
-    try { return CE.propositionsAdaptation({ sessions: sessions || [], routines: routines || [], fatigue: fatigue, decisions: decisions }, Object.assign({ normaliserNom: cleExercice, sansDeplacements: !!_coachOptions().sansDeplacements }, optsM)); }
+    try { return CE.propositionsAdaptation({ sessions: sessions || [], routines: routines || [], fatigue: fatigue, decisions: decisions }, Object.assign({ normaliserNom: cleExercice, sansDeplacements: !!_coachOptions().sansDeplacements }, optsM, v4 ? { v4: true } : {})); }
     catch (e) { console.warn("[coach] propositions", e && e.message); return null; }
-  }, [CE, sessions, routines, fatigue, decisions, cleChoix]);
+  }, [CE, sessions, routines, fatigue, decisions, cleChoix, v4]);
   if (!res || !_canWriteUserData()) return null;
   // Page coach : echanges et deplacements d'exercices desactives pour l'instant (double securite avec le moteur).
   const TYPES_DESACTIVES = _coachOptions().sansDeplacements ? ["deplacer_exercice", "echanger_exercices", "transferer_serie"] : [];
   const liste = res.propositions.filter(p => TYPES_DESACTIVES.indexOf(p.type) < 0).slice(0, 3), sansSolution = (res.sansSolution || []).slice(0, 2);
-  if (!liste.length && !sansSolution.length && !message) return null;
+  // V4 : derniere seance de chaque exercice du programme (diagnostic), et decisions V4 acceptees qu'on peut annuler.
+  const diagsV4 = v4 && res.v4 ? res.v4.exercices.filter(x => x.lecture).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))) : [];
+  const decV4 = v4 ? Object.keys((decisions && decisions.decisions) || {}).map(k => Object.assign({ id: k }, decisions.decisions[k])).filter(x => x.v4 && x.statut === "acceptee").sort((a, b) => String(b.le).localeCompare(String(a.le))).slice(0, 3) : [];
+  if (!liste.length && !sansSolution.length && !message && !diagsV4.length && !decV4.length) return null;
+  function annuler(id) {
+    const r = annulerDecisionCoach(CE, id, new Date().toISOString());
+    if (r.routines) setRoutines(r.routines);
+    if (r.decisions) setDecisions(r.decisions);
+    setMessage({ ok: r.ok, texte: r.texte });
+  }
   function decider(p, statut) {
     const r = decisionCoach(CE, p, statut, routines, new Date().toISOString());
     if (r.routines) setRoutines(r.routines);
@@ -3024,7 +3081,7 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
   const bouton = (fond, bord, coul) => ({ flex: 1, background: fond, border: "1px solid " + bord, color: coul, borderRadius: 8, padding: "9px 0", fontSize: 12, fontWeight: 800, cursor: "pointer" });
   return (
     <div style={{ background: "#100808", border: "1px solid #2a1010", borderRadius: 12, padding: "10px 12px" }}>
-      <div style={{ fontSize: 10, fontWeight: 700, color: "#e74c3c", letterSpacing: ".12em", marginBottom: 6 }}>PROPOSITIONS DU COACH</div>
+      <div style={{ fontSize: 10, fontWeight: 700, color: "#e74c3c", letterSpacing: ".12em", marginBottom: 6 }}>PROPOSITIONS DU COACH{v4 ? " · V4" : ""}</div>
       {message && <div style={{ fontSize: 11, color: message.ok ? "#4CAF50" : "#FFC107", marginBottom: 6 }}>{message.texte}</div>}
       {liste.map(p => (
         <div key={p.id} style={{ borderTop: "1px solid #2a1010", paddingTop: 8, marginTop: 6 }}>
@@ -3040,6 +3097,24 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
       {sansSolution.map(x => (
         <div key={"ss-" + x.muscle} style={{ borderTop: "1px solid #2a1010", paddingTop: 6, marginTop: 6, fontSize: 11, color: "#888", lineHeight: 1.4 }}>{x.texte}</div>
       ))}
+      {decV4.map(x => (
+        <div key={"d4-" + x.id} style={{ borderTop: "1px solid #2a1010", paddingTop: 6, marginTop: 6, display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ flex: 1, fontSize: 11, color: "#aaa", lineHeight: 1.4 }}>Acceptée le {fmtDate(String(x.le).slice(0, 10))} : {x.titre || x.exercice}{(() => { const dg = diagsV4.find(y => y.exercice === x.exercice), b = dg && dg.bilan && dg.bilan.resultat; return b ? (b.statut === "reussie" ? " · bilan : réussie" : b.statut === "a_revoir" ? " · bilan : à revoir" : " · suivi : " + b.seances + "/2 séances") : ""; })()}</div>
+          <button onClick={() => annuler(x.id)} style={{ background: "#1a1a1a", border: "1px solid #333", color: "#999", borderRadius: 8, padding: "6px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>Annuler</button>
+        </div>
+      ))}
+      {diagsV4.length > 0 && (
+        <div style={{ borderTop: "1px solid #2a1010", paddingTop: 6, marginTop: 6 }}>
+          <button onClick={() => setVoirV4(!voirV4)} style={{ background: "none", border: "none", color: "#4FC3F7", fontSize: 11, fontWeight: 800, padding: 0, cursor: "pointer" }}>{voirV4 ? "▾" : "▸"} Analyse de tes exercices ({diagsV4.length})</button>
+          {voirV4 && diagsV4.map(x => (
+            <div key={"a4-" + x.exercice} style={{ marginTop: 6, fontSize: 11, color: "#aaa", lineHeight: 1.4 }}>
+              <div style={{ color: "#ddd", fontWeight: 800 }}>{x.exercice} <span style={{ color: "#666", fontWeight: 400 }}>· {x.fourchette} · {fmtDate(x.date)} · {V4_LIBELLES[x.phase] || x.phase}</span></div>
+              <div style={{ fontFamily: "monospace", fontSize: 10, color: "#888" }}>{x.lecture.series.map(z => z.charge + "×" + z.reps + " RIR " + (z.rir === null ? "?" : z.rir) + "/" + String(z.rirVise).replace(".", ",")).join("  ")}</div>
+              <div>{x.conseil}{x.lecture.mesurable ? " Effort : " + x.lecture.effort + " · évolution : " + (V4_TENDANCES[x.lecture.tendance] || x.lecture.tendance) + "." : ""}{x.enEssai ? " (période d'essai)" : ""}</div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -4045,6 +4120,12 @@ function exportData() {
             <div style={{ fontSize: 9, color: "#333", fontFamily: "monospace", textAlign: "center", marginTop: 4 }}>
               Import = fusion sans perte de donnees existantes
             </div>
+            {_aLeCoach() && (() => { const actif = _coachV4Actif(); return (
+              <button onClick={() => { if (currentSets && !actif) { alert("Termine ou annule ta séance en cours avant d'activer le coach V4."); return; }
+                _coachV4Regler(!actif); setShowDataMenu(false); window.location.reload(); }}
+                style={{ width: "100%", background: actif ? "#0a1a0a" : "#111", border: "1px solid " + (actif ? "#2a5a2a" : "#333"), color: actif ? "#4CAF50" : "#aaa", borderRadius: 10, padding: "12px", fontSize: 12, fontWeight: 800, cursor: "pointer", marginTop: 10 }}>
+                {actif ? "COACH V4 : ACTIVÉ (toucher pour revenir à l'ancien coach)" : "COACH V4 : DÉSACTIVÉ (toucher pour l'activer)"}
+              </button>); })()}
             {_coachOptions().retourVersionNormale && (
               <button onClick={() => {
                 if (currentSets) { alert("Termine ou annule ta séance en cours avant de revenir à la version normale."); return; }

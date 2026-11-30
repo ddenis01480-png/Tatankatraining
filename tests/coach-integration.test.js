@@ -57,6 +57,10 @@ t('index.html n\'appelle que des fonctions de LECTURE du moteur (aucune ecriture
   allowed.push('propositionsAdaptation', 'appliquerProposition', 'enregistrerDecision', 'chargeCibleActive');
   ['propositionsAdaptation', 'appliquerProposition', 'enregistrerDecision', 'chargeCibleActive'].forEach(f => assert.ok(!/localStorage|save\(|fetch\(|supabase/.test(E[f].toString()), f + ' : aucune ecriture'));
   assert.strictEqual((SRC.match(/CE\.appliquerProposition\(/g) || []).length, 1, 'un seul appel, dans decisionCoach');
+  // 0.21.0 (Coach V4) : annulerDecision est PURE (renvoie un journal neuf ; l'ecriture est faite par annulerDecisionCoach() de l'appli, apres archivage).
+  allowed.push('annulerDecision');
+  assert.ok(!/localStorage|save\(|fetch\(|supabase/.test(E.annulerDecision.toString()), 'annulerDecision : aucune ecriture');
+  assert.strictEqual((SRC.match(/CE\.annulerDecision\(/g) || []).length, 1, 'un seul appel, dans annulerDecisionCoach');
   calls.forEach(c => assert.ok(allowed.includes(c), 'appel non prevu : CE.' + c)); info('fonctions du moteur utilisees : ' + calls.join(', ')); });
 
 // ── Conseil de progression (encadre au-dessus des series) ──
