@@ -20,7 +20,7 @@
 // gardien : retour exact a l'appli sans gardien. Les donnees ne sont pas touchees.
 // ============================================================
 var DESACTIVE = false;
-var VERSION = "1";
+var VERSION = "2";
 var PREFIXE = "tatanka-appli-";
 var CACHE = PREFIXE + "v" + VERSION;
 var DELAI_RESEAU_MS = 4000;

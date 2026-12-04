@@ -1240,7 +1240,7 @@ function coachA(kg, unite) { return unite === "conventionnelle" || unite === "po
 // Affichage d'un conseil du moteur : memes textes, couleurs et icones que le V1.
 function coachConseilAffichage(c, opts) {
   if (!c) return null;
-  if (opts && opts.v4 && c.action === "augmenter_charge" && !c.chargeConventionnelle) return { color: "#00C853", icon: "+", msg: "✓ HAUT DE FOURCHETTE atteint à " + c.charge + "kg · le coach V4 t'indique la charge suivante dans « Propositions du Coach » (accueil)" };
+  if (opts && opts.v4 && c.action === "augmenter_charge" && !c.chargeConventionnelle) return { color: "#00C853", icon: "+", msg: "✓ HAUT DE FOURCHETTE atteint à " + c.charge + "kg", v4Haut: true };
   const note = c.rir && c.rir.note === "pousser" ? " · RIR élevé → pousse plus fort" : c.rir && c.rir.note === "prudence" ? " · RIR faible → sois prudent" : "";
   // 0.19.0 : seance qui suit une hausse de charge : simple information, jamais un blocage.
   const ah = c.apresHausse, noteH = !ah ? "" : ah.evaluation === "trop_lourde_probable" ? " · Sous " + c.fourchette.min + " reps avec un RIR faible : la charge est peut-être trop lourde"
@@ -1774,7 +1774,7 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
   );
 }
 
-function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, startTimer, stopTimer, playBeeps }) {
+function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, setRoutines, fatigue, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, startTimer, stopTimer, playBeeps }) {
   const [showPicker, setShowPicker] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [stagAlert, setStagAlert] = useState(null);
@@ -1786,6 +1786,22 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
   const [adaptModal, setAdaptModal] = useState(null);
   const [recupInfo, setRecupInfo] = useState(null);
   useEffect(() => { if (!currentSets) setRecupInfo(null); }, [currentSets]); // l'info appartient a la seance demarree
+  // Coach V4 : propositions de charge affichees dans la carte de l'exercice (Accepter / Refuser sur place, meme enregistrement que l'accueil).
+  // Calcul fait une seule fois par seance (refait seulement apres un choix ou une seance enregistree), jamais a chaque saisie.
+  const [decisionsCoach, setDecisionsCoach] = useState(() => load(KEYS.coachDecisions));
+  const [choixCoach, setChoixCoach] = useState({});
+  const coachSeanceActif = !!currentSets && currentSets.routineId !== null && currentSets.routineId !== undefined && _coachV4Actif() && _canWriteUserData() && !!window._isPremium && window._isPremium();
+  const propsCoachSeance = React.useMemo(() => coachSeanceActif ? calculPropositionsCoach(coachEngine(), sessions, routines, fatigue, decisionsCoach, true) : null,
+    [coachSeanceActif, sessions, routines, fatigue, decisionsCoach]);
+  function deciderCoachSeance(p, statut, exIdx) {
+    const CE = coachEngine(), r = decisionCoach(CE, p, statut, routines, new Date().toISOString());
+    if (r.routines) setRoutines(r.routines);
+    if (r.decisions) setDecisionsCoach(r.decisions);
+    setChoixCoach(prev => ({ ...prev, [cleExercice(p.cible.exercice)]: { ok: r.ok, texte: !r.ok ? r.texte : statut === "acceptee" ? "Proposition acceptée : " + p.titre + "." : "Proposition refusée : tu restes à " + p.avant.charge + " kg." } }));
+    if (r.ok && statut === "acceptee" && r.routines) {
+      setCurrentSets(prev => prev ? ({ ...prev, exercises: prev.exercises.map((e, i) => i !== exIdx ? e : exerciceSeanceApresAcceptation(CE, e, r.routines, prev.routineId, sessions)) }) : prev);
+    }
+  }
 
   // Démarrer le chrono de séance si pas encore démarré
   useEffect(() => {
@@ -2636,14 +2652,37 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
             {(() => {
               if (!window._isPremium || !window._isPremium()) return null;
               if (estActivation(ex)) return null; // activation : pas de conseil de progression
-              const tip = getProgressionTip(ex.lastSets, horsActivation(sessions), ex.name, ex.repsTarget, ex.sets.length, ex.chargeAcceptee);
-              if (!tip) return null;
-              return (
-                <div style={{ background: tip.color + "12", border: "1px solid " + tip.color + "44", borderRadius: 7, padding: "7px 10px", marginBottom: 8, display: "flex", gap: 8, alignItems: "center" }}>
+              // Coach V4 : proposition de charge de cet exercice -> directement ici, avec Accepter / Refuser.
+              const pc = propositionSeanceExercice(coachEngine(), propsCoachSeance, ex.name, ex.repsTarget, currentSets.routineId);
+              const choix = choixCoach[cleExercice(ex.name)];
+              if (pc) {
+                const btn = (fond, bord, coul) => ({ flex: 1, background: fond, border: "1px solid " + bord, color: coul, borderRadius: 8, padding: "10px 0", fontSize: 13, fontWeight: 800, cursor: "pointer" });
+                return (
+                  <div style={{ background: "#00C85312", border: "1px solid #00C85344", borderRadius: 7, padding: "8px 10px", marginBottom: 8 }}>
+                    <div style={{ fontSize: 9, color: "#00C853", fontFamily: "monospace", fontWeight: 900, letterSpacing: 1, marginBottom: 4 }}>LE COACH PROPOSE</div>
+                    <div style={{ fontSize: 14, fontWeight: 900, color: "#eee" }}>{pc.titre}</div>
+                    <div style={{ fontSize: 11, color: "#9ab59a", marginTop: 3, lineHeight: 1.4 }}>{pc.raison}</div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                      <button onClick={() => deciderCoachSeance(pc, "acceptee", exIdx)} style={btn("#1f3a1f", "#4CAF50", "#cfe9cf")}>Accepter</button>
+                      <button onClick={() => deciderCoachSeance(pc, "refusee", exIdx)} style={btn("#1a1a1a", "#333", "#999")}>Refuser</button>
+                    </div>
+                  </div>
+                );
+              }
+              let tip = getProgressionTip(ex.lastSets, horsActivation(sessions), ex.name, ex.repsTarget, ex.sets.length, ex.chargeAcceptee);
+              if (tip && tip.v4Haut) {
+                // Rien a valider : apres un choix fait dans cette seance, la ligne du choix suffit ; sinon, le conseil V4 en clair.
+                const cv = conseilV4Seance(coachEngine(), propsCoachSeance, ex.name, ex.repsTarget);
+                tip = choix ? null : cv ? { ...tip, msg: "✓ " + cv } : tip;
+              }
+              if (!tip && !choix) return null;
+              return (<>
+                {choix && <div style={{ fontSize: 11, color: choix.ok ? "#4CAF50" : "#FFC107", fontWeight: 700, marginBottom: 6, lineHeight: 1.4 }}>{choix.ok ? "✓ " : "! "}{choix.texte}</div>}
+                {tip && <div style={{ background: tip.color + "12", border: "1px solid " + tip.color + "44", borderRadius: 7, padding: "7px 10px", marginBottom: 8, display: "flex", gap: 8, alignItems: "center" }}>
                   <span style={{ fontSize: 14, fontWeight: 900, color: tip.color, minWidth: 18 }}>{tip.icon}</span>
                   <span style={{ fontSize: 11, color: tip.color, lineHeight: 1.4, fontWeight: 600 }}>{tip.msg}</span>
-                </div>
-              );
+                </div>}
+              </>);
             })()}
 
             {warmupSets > 0 && (
@@ -3147,6 +3186,49 @@ function decisionCoach(CE, p, statut, routinesAffichees, le) {
   _ecrireVerifie(KEYS.coachDecisions, d);
   return { ok: true, routines: routines, decisions: d, texte: statut === "acceptee" ? "Programme mis à jour : " + p.titre + "." : "Proposition écartée." };
 }
+// Calcul des propositions du coach : UNE seule fonction pour l'accueil et pour la seance (memes options, memes resultats).
+function calculPropositionsCoach(CE, sessions, routines, fatigue, decisions, v4) {
+  if (!CE || typeof CE.propositionsAdaptation !== "function") return null;
+  try { return CE.propositionsAdaptation({ sessions: sessions || [], routines: routines || [], fatigue: fatigue, decisions: decisions }, Object.assign({ normaliserNom: cleExercice, sansDeplacements: !!_coachOptions().sansDeplacements }, optionsMuscles(CE), v4 ? { v4: true } : {})); }
+  catch (e) { console.warn("[coach] propositions", e && e.message); return null; }
+}
+// SEANCE (Coach V4) : proposition de CHARGE du coach pour un exercice de la seance en cours, affichee dans sa carte.
+// Seulement si la seance vient d'un programme qui contient cet exercice, dans la meme fourchette. Sinon : rien (l'accueil garde tout).
+function propositionSeanceExercice(CE, res, exName, repsTarget, routineId) {
+  if (!CE || !res || !Array.isArray(res.propositions) || routineId === null || routineId === undefined) return null;
+  const nom = cleExercice(exName), f = CE.lireFourchette(repsTarget || "8-12");
+  return res.propositions.find(p => p && p.v4 && (p.type === "charge" || p.type === "fourchette_temporaire") && p.cible && p.cible.exercice === nom
+    && (() => { const g = CE.lireFourchette(p.cible.fourchette || ""); return g.min === f.min && g.max === f.max; })()
+    && (p.cible.occurrences || []).some(o => String(o.routineId) === String(routineId))) || null;
+}
+// SEANCE : conseil V4 de l'exercice au haut de sa fourchette quand AUCUNE proposition n'est a valider (ex. charge suivante inconnue,
+// 2e seance au haut necessaire) : la phrase du moteur s'affiche dans la carte, au lieu de renvoyer vers l'accueil.
+function conseilV4Seance(CE, res, exName, repsTarget) {
+  if (!CE || !res || !res.v4 || !Array.isArray(res.v4.exercices)) return null;
+  const nom = cleExercice(exName), f = CE.lireFourchette(repsTarget || "8-12");
+  const d = res.v4.exercices.find(x => x && x.exercice === nom && x.phase === "haut_atteint" && (() => { const g = CE.lireFourchette(x.fourchette || ""); return g.min === f.min && g.max === f.max; })());
+  return d && d.conseil ? d.conseil : null;
+}
+// SEANCE : apres « Accepter » dans la carte, l'exercice de la seance en cours reprend le programme mis a jour, comme au demarrage
+// d'une seance : fourchette, charge acceptee et reps visees. Seules les series PAS ENCORE VALIDEES changent ; les series validees restent.
+function exerciceSeanceApresAcceptation(CE, exSeance, routines, routineId, sessions) {
+  const r = (routines || []).find(x => x && String(x.id) === String(routineId)), nom = cleExercice(exSeance.name);
+  const exR = r && Array.isArray(r.exercises) ? r.exercises.find(e => e && cleExercice(e.name) === nom) : null;
+  if (!exR) return exSeance;
+  const repsTarget = exR.repsTarget || exSeance.repsTarget;
+  const charge = typeof CE.chargeCibleActive === "function" ? CE.chargeCibleActive(exR, sessions, { normaliserNom: cleExercice }) : null;
+  const f = charge !== null ? CE.lireFourchette(repsTarget || "8-12") : null, repsCible = f && f.type === "reps" ? f.min : null;
+  const out = { ...exSeance, repsTarget: repsTarget };
+  if (charge !== null) out.chargeAcceptee = charge; else delete out.chargeAcceptee;
+  out.sets = (exSeance.sets || []).map(s => {
+    if (s.done) return s;
+    const n = { ...s };
+    if (charge !== null) n.weight = String(charge);
+    if (repsCible !== null) n.repsCible = repsCible; else delete n.repsCible;
+    return n;
+  });
+  return out;
+}
 // COACH V4 : annuler une decision acceptee. Le programme actuel est d'abord archive ; puis, pour le SEUL exercice concerne, la
 // fourchette, la charge proposee et les series reprennent leur valeur de la version archivee au moment de l'acceptation.
 // Les seances faites entre-temps ne sont jamais touchees. Au moindre echec, rien n'est modifie.
@@ -3180,9 +3262,7 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
   // 0.20.0 : calcul refait seulement quand les seances, le programme, la fatigue ou les decisions changent (reference sur un an).
   const optsM = optionsMuscles(CE), cleChoix = JSON.stringify(optsM.classements || null);
   const res = React.useMemo(() => {
-    if (!CE || typeof CE.propositionsAdaptation !== "function") return null;
-    try { return CE.propositionsAdaptation({ sessions: sessions || [], routines: routines || [], fatigue: fatigue, decisions: decisions }, Object.assign({ normaliserNom: cleExercice, sansDeplacements: !!_coachOptions().sansDeplacements }, optsM, v4 ? { v4: true } : {})); }
-    catch (e) { console.warn("[coach] propositions", e && e.message); return null; }
+    return calculPropositionsCoach(CE, sessions, routines, fatigue, decisions, v4);
   }, [CE, sessions, routines, fatigue, decisions, cleChoix, v4]);
   if (!res || !_canWriteUserData()) return null;
   // Page coach : echanges et deplacements d'exercices desactives pour l'instant (double securite avec le moteur).
@@ -4327,7 +4407,7 @@ function exportData() {
       <div>
         {tab === "home"     && <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />}
         {tab === "routines" && <RoutinesTab routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} view={routineView} setView={setRoutineView} editing={routineEditing} setEditing={setRoutineEditing} />}
-        {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} />}
+        {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} setRoutines={setRoutines} fatigue={fatigue} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} />}
         {tab === "progress" && (window._isPremium && window._isPremium() ? <ProgressTab sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Indicateurs de progression</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
         {tab === "bilan"    && (window._isPremium && window._isPremium() ? <BilanTab fatigue={fatigue} setFatigue={setFatigue} sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Bilan mensuel & cycle</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
         {tab === "supps"    && <SupplTab supps={supps} setSupps={setSupps} />}
