@@ -17,7 +17,7 @@ const USING_REAL = fs.existsSync(REAL); const EXP = USING_REAL ? JSON.parse(fs.r
 const N = EXP.sessions.length, NR = EXP.routines.length; // nombres attendus, lus dans les donnees de reference
 const PROG_VERSION = (SRC.match(/const PROG_VERSION = "([^"]+)"/) || [])[1];
 const clone = x => JSON.parse(JSON.stringify(x));
-const U = 'user-A', NS = b => b + '_u_' + U, BOOKKEEPING = ['it3_loaded_uid', 'it3_legacy_migrated', 'tt_device_id'];
+const U = 'user-A', NS = b => b + '_u_' + U, BOOKKEEPING = ['it3_loaded_uid', 'it3_legacy_migrated', 'tt_device_id', 'tt_profil_u_' + U]; // tt_profil_u_ : statut Premium garde pour le mode hors connexion
 
 // Marqueur de la remise a zero hebdomadaire du bilan (comportement existant, sans rapport avec les routines/seances) :
 // present sur tout compte reel ; on le fixe a la semaine courante pour que le test ne mesure que ce qui nous interesse.

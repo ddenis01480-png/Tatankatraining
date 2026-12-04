@@ -11,14 +11,15 @@
 //   production, TOUS les comptes acceptes comme aujourd'hui. Le Coach
 //   (propositions d'adaptation) n'est allume que pour les comptes de
 //   COMPTES_COACH (phase d'essai : David seul).
-// - Adresse exacte de la Preview coach-integre : base tatanka-test
-//   (compte fictif), Coach allume, bandeau TEST.
+// - Adresses exactes des Previews coach-integre et hors-connexion :
+//   base tatanka-test (compte fictif), Coach allume, bandeau TEST.
 // - Toute autre adresse : aucune base, connexion bloquee.
 // - Aucune donnee locale n'est deplacee, renommee ni effacee ici.
 // ============================================================
 (function () {
   var HOTES_PROD = ["tatankatraining.vercel.app", "tatankatraining-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-main-ddenis01480-1492s-projects.vercel.app"];
   var HOTE_PREVIEW = "tatankatraining-git-coach-integre-ddenis01480-1492s-projects.vercel.app";
+  var HOTES_PREVIEW = [HOTE_PREVIEW, "tatankatraining-git-hors-connexion-ddenis01480-1492s-projects.vercel.app"];
   var CONFIG_PROD = { nom: "production", url: "https://ogkrgsnnoebsvbgsngvm.supabase.co", key: "sb_publishable_KvM3k3gwBAArOFyUEd1a7A_oY0RTIom" };
   var CONFIG_TEST = { nom: "tatanka-test", url: "https://syfrtspfsevkbnnaispu.supabase.co", key: "sb_publishable_Ln5a2USE1kEL2Ep-HPQG4A_cIT1NCja" };
   // Regle unique « qui a le Coach » en production. Plus tard : droit lie a l'abonnement.
@@ -30,7 +31,7 @@
   function preparer(loc) {
     if (!adresseValide(loc)) return { autorise: false, raison: "adresse", hote: loc ? loc.hostname : "", config: null, production: false, comptesCoach: [] };
     if (HOTES_PROD.indexOf(loc.host) >= 0) return { autorise: true, raison: "", hote: loc.host, config: CONFIG_PROD, production: true, comptesCoach: COMPTES_COACH.slice() };
-    if (loc.host === HOTE_PREVIEW) return { autorise: true, raison: "", hote: loc.host, config: CONFIG_TEST, production: false, comptesCoach: null };
+    if (HOTES_PREVIEW.indexOf(loc.host) >= 0) return { autorise: true, raison: "", hote: loc.host, config: CONFIG_TEST, production: false, comptesCoach: null };
     return { autorise: false, raison: "adresse", hote: loc.hostname, config: null, production: false, comptesCoach: [] };
   }
   // Tous les comptes peuvent se connecter (comme l'appli actuelle).
@@ -42,7 +43,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { preparer: preparer, compteAutorise: compteAutorise, coachPour: coachPour, HOTES_PROD: HOTES_PROD, HOTE_PREVIEW: HOTE_PREVIEW, COMPTES_COACH: COMPTES_COACH, COACH: COACH };
+    module.exports = { preparer: preparer, compteAutorise: compteAutorise, coachPour: coachPour, HOTES_PROD: HOTES_PROD, HOTE_PREVIEW: HOTE_PREVIEW, HOTES_PREVIEW: HOTES_PREVIEW, COMPTES_COACH: COMPTES_COACH, COACH: COACH };
     return;
   }
 
@@ -377,6 +378,94 @@ function lsRemoveNs(base) {
   } catch(e) {}
 }
 
+// ============================================================
+// MODE HORS CONNEXION
+// - Le compte repris hors ligne est UNIQUEMENT celui dont la session Supabase est encore
+//   enregistree sur cet appareil ET dont les donnees y ont deja ete chargees (it3_loaded_uid).
+//   Une deconnexion volontaire efface cette session : plus de reprise possible.
+// - Hors ligne, l'appli lit/ecrit les donnees de CE compte sur CET appareil, comme d'habitude.
+//   Rien n'est envoye au cloud tant que Supabase n'a pas confirme la connexion.
+// - Statut Premium : dernier statut recu, garde sur l'appareil.
+// - Sauvegarde cloud : si l'envoi de fin de seance echoue, une note « en attente » est posee ;
+//   l'envoi complet est refait au retour du reseau. Rien n'est jamais telecharge ni ecrase ici.
+// ============================================================
+var _horsLigne = false;
+var CLE_SAUVEGARDE_ATTENTE = "tt_sauvegarde_en_attente";
+function _cleSessionSupabase() {
+  try { var m = /^https:\/\/([a-z0-9]+)\./.exec(SB_URL || ""); return m ? "sb-" + m[1] + "-auth-token" : null; } catch(e) { return null; }
+}
+function _compteMemorise() {
+  try {
+    var k = _cleSessionSupabase(); if (!k) return null;
+    var s = JSON.parse(localStorage.getItem(k) || "null");
+    var u = s && (s.user || (s.currentSession && s.currentSession.user));
+    var dernier = localStorage.getItem("it3_loaded_uid");
+    if (!u || !u.id || u.id !== dernier) return null;
+    if (window.TATANKA_ENV && typeof window.TATANKA_ENV.compteAutorise === "function" && !window.TATANKA_ENV.compteAutorise(u.id)) return null;
+    return { id: u.id, email: u.email || "" };
+  } catch(e) { return null; }
+}
+var CHAMPS_PROFIL = ["premium", "promo", "promo_expires_at", "premium_training", "pack"];
+function _memoriserProfil(uid, p) {
+  try { if (!uid || !p) return; var c = {}; CHAMPS_PROFIL.forEach(function(f) { if (f in p) c[f] = p[f]; }); localStorage.setItem("tt_profil_u_" + uid, JSON.stringify(c)); } catch(e) {}
+}
+function _profilMemorise(uid) {
+  try { var p = JSON.parse(localStorage.getItem("tt_profil_u_" + uid) || "null"); return (p && typeof p === "object") ? p : null; } catch(e) { return null; }
+}
+// Reprend le compte de l'appareil quand le reseau manque. Renvoie true si l'appli tourne en mode hors connexion.
+function _activerHorsLigne(raison) {
+  try {
+    if (_horsLigne) return true;
+    if (currentUser) return false;
+    var c = _compteMemorise(); if (!c) return false;
+    _horsLigne = true;
+    currentUser = c;
+    try { console.warn("[hors connexion] compte repris sur l'appareil (" + raison + ")"); } catch(e) {}
+    migrateLegacyDataForUser(c.id);
+    if (typeof window._hydrateUserState === "function") window._hydrateUserState();
+    if (typeof reloadCustomEx === "function") reloadCustomEx();
+    userProfile = _profilMemorise(c.id);
+    _hideAuthScreen();
+    _majIndicateurReseau();
+    return true;
+  } catch(e) { return false; }
+}
+function _sauvegardeEnAttente() {
+  try { return !!(currentUser && currentUser.id && localStorage.getItem(nsKey(CLE_SAUVEGARDE_ATTENTE))); } catch(e) { return false; }
+}
+// Petit indicateur discret (aucune action demandee) : disparait tout seul.
+function _majIndicateurReseau() {
+  try {
+    if (!document || !document.body || typeof document.body.appendChild !== "function") return;
+    var el = document.getElementById("tt-indicateur-reseau");
+    var attente = _sauvegardeEnAttente();
+    var texte = _horsLigne ? (attente ? "Hors connexion · sauvegarde en attente" : "Hors connexion") : (attente ? "Sauvegarde cloud en attente" : "");
+    if (!texte) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
+    if (!el) {
+      el = document.createElement("div"); el.id = "tt-indicateur-reseau";
+      el.setAttribute("style", "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 12px);z-index:1900;background:rgba(20,20,20,.92);border:1px solid #333;color:#bbb;font:600 11px/1 -apple-system,system-ui,sans-serif;padding:6px 10px;border-radius:12px;pointer-events:none;white-space:nowrap");
+      document.body.appendChild(el);
+    }
+    el.textContent = "● " + texte;
+  } catch(e) {}
+}
+// Relance l'envoi complet si une sauvegarde est en attente (retour du reseau, retour au premier plan, connexion confirmee).
+function _relancerSauvegarde(raison) {
+  try {
+    if (!currentUser || !supabase || _horsLigne || !_canWriteUserData() || !_sauvegardeEnAttente()) return;
+    autoBackup(load(KEYS.sessions), load(KEYS.routines), load(KEYS.cycle), load(KEYS.supps), load(KEYS.fatigue));
+  } catch(e) {}
+}
+// Retour du reseau en mode hors connexion : demande a Supabase de confirmer la connexion.
+function _verifierConnexion() {
+  try {
+    if (!_horsLigne) return;
+    if (!supabase) { _sbInited = false; initSupabase(); return; } // module Supabase pas encore charge : nouvel essai
+    // getSession renouvelle la connexion si besoin : en cas de succes, Supabase previent l'appli (evenement habituel).
+    supabase.auth.getSession().catch(function() {});
+  } catch(e) {}
+}
+
 // Migration legacy : uniquement pour le compte historique ddenis01@free.fr
 var LEGACY_USER_ID = "00e6db68-34dd-4f97-afea-1a91eef02886";
 var LEGACY_KEYS = ["it3_sessions","it3_routines","it3_fatigue","it3_cycle","it3_supps","it3_customEx","it3_current_session","it3_prog_version","it3_sns_reset"];
@@ -399,8 +488,8 @@ function initSupabase() {
   if (_sbInited) return;
   _sbInited = true;
   var s = document.createElement('script');
-  s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
-  s.onerror = function() { console.warn('Supabase CDN indispo'); };
+  s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js';
+  s.onerror = function() { console.warn('Supabase CDN indispo'); _activerHorsLigne('module indisponible'); };
   s.onload = function() {
     try {
       supabase = window.supabase.createClient(SB_URL, SB_KEY);
@@ -415,6 +504,7 @@ function initSupabase() {
             try { window.location.replace("/"); } catch(e) {}
             return;
           }
+          if (_horsLigne) { _horsLigne = false; _majIndicateurReseau(); } // connexion confirmee par Supabase
           currentUser = session.user;
           migrateLegacyDataForUser(session.user.id);
           if (typeof window._hydrateUserState === "function") window._hydrateUserState();
@@ -424,6 +514,8 @@ function initSupabase() {
           _hideAuthScreen();
           _syncFromCloud();
           (typeof syncClassements === "function" && syncClassements("connexion"));
+          _relancerSauvegarde("connexion");
+          _majIndicateurReseau();
 
           // Recharge la page uniquement si l'identite connectee change reellement
           // (jamais sur INITIAL_SESSION ni TOKEN_REFRESHED).
@@ -439,10 +531,18 @@ function initSupabase() {
             try { localStorage.setItem('it3_loaded_uid', session.user.id); } catch(e) {}
           }
         } else {
+          // Session nulle SANS deconnexion volontaire alors que la session du compte est toujours sur l'appareil :
+          // c'est le reseau qui manque (Supabase garde la session dans ce cas). On garde le compte, hors connexion.
+          if (event !== 'SIGNED_OUT' && _compteMemorise()) {
+            if (_horsLigne || (currentUser && currentUser.id === _compteMemorise().id)) return;
+            if (_activerHorsLigne("session non confirmee")) return;
+          }
+          _horsLigne = false;
           currentUser = null;
           _stateUid = null;
           userProfile = null;
           _showAuthScreen();
+          _majIndicateurReseau();
 
           // Recharge une seule fois apres deconnexion, avec garde anti-boucle.
           if (event === 'SIGNED_OUT') {
@@ -466,12 +566,15 @@ function initSupabase() {
 async function _loadProfile(userId, email) {
   if (!supabase) return;
   var r = await supabase.from('profiles').select('*').eq('id', userId).single();
+  // Lecture impossible (reseau) : dernier statut garde sur l'appareil, et surtout AUCUNE creation de profil.
+  if (!r.data && r.error && r.error.code !== 'PGRST116') { userProfile = _profilMemorise(userId) || userProfile; return; }
   if (!r.data) {
     await supabase.from('profiles').insert({ id: userId, email: email.toLowerCase(), premium: false, promo: false, premium_training: false, pack: false });
     userProfile = { premium: false, promo: false, premium_training: false, pack: false };
   } else {
     userProfile = r.data;
   }
+  _memoriserProfil(userId, userProfile);
 }
 
 function _isPremium() {
@@ -551,7 +654,11 @@ async function _applyPromoCode(code) {
 
 async function autoBackup(sessions, routines, cycle, supps, fatigue) {
   try {
-    if (!currentUser || !supabase || !_canWriteUserData()) return;
+    if (!currentUser || !_canWriteUserData()) return;
+    // Note « sauvegarde en attente » posee AVANT l'envoi, retiree seulement si CET envoi a reussi.
+    var jeton = String(Date.now()) + "_" + Math.random().toString(36).slice(2, 8);
+    try { localStorage.setItem(nsKey(CLE_SAUVEGARDE_ATTENTE), jeton); } catch(e) {}
+    if (!supabase || _horsLigne) { _majIndicateurReseau(); return; }
     var deviceId = (function() {
       var id = localStorage.getItem('tt_device_id');
       if (!id) { id = 'dev_' + Date.now() + '_' + Math.random().toString(36).substr(2,9); localStorage.setItem('tt_device_id', id); }
@@ -559,10 +666,14 @@ async function autoBackup(sessions, routines, cycle, supps, fatigue) {
     })();
     // Le POST direct vers /rest/v1/backups est bloqué par RLS — passage par
     // l'Edge Function training-backup (JWT), seule modification de ce patch.
-    await supabase.functions.invoke('training-backup', {
+    var rep = await supabase.functions.invoke('training-backup', {
       body: { device_id: deviceId, sessions: sessions || [], routines: routines || null, cycle: cycle || null, supps: supps || null, fatigue: fatigue || null }
     });
-  } catch(e) {}
+    if (rep && !rep.error) {
+      try { if (localStorage.getItem(nsKey(CLE_SAUVEGARDE_ATTENTE)) === jeton) localStorage.removeItem(nsKey(CLE_SAUVEGARDE_ATTENTE)); } catch(e) {}
+    }
+    _majIndicateurReseau();
+  } catch(e) { _majIndicateurReseau(); }
 }
 
 function _syncFromCloud() {
@@ -644,6 +755,22 @@ async function ttPromoCode() {
 
 // Lancer Supabase immédiatement
 initSupabase();
+
+// Hors connexion : si Supabase n'a pas confirme la connexion en 4 s (reseau absent ou tres faible),
+// l'appli reprend le compte de l'appareil au lieu de rester bloquee. Supabase continue d'essayer en fond.
+// Appareil deja signale hors ligne (mode avion) : reprise quasi immediate.
+setTimeout(function() { if (!currentUser) _activerHorsLigne("delai depasse"); }, (typeof navigator !== "undefined" && navigator.onLine === false) ? 800 : 4000);
+try {
+  window.addEventListener("online", function() { _verifierConnexion(); _relancerSauvegarde("reseau"); });
+  document.addEventListener("visibilitychange", function() { if (document.visibilityState === "visible") { _verifierConnexion(); _relancerSauvegarde("premier_plan"); } });
+  setInterval(function() { _verifierConnexion(); _relancerSauvegarde("minuterie"); }, 60000);
+} catch(e) {}
+// Gardien hors connexion (sw.js) : garde une copie de l'appli sur l'appareil. Page principale seulement.
+try {
+  if ("serviceWorker" in navigator && window.TATANKA_ENV && window.TATANKA_ENV.autorise && (location.pathname === "/" || location.pathname === "/index.html")) {
+    window.addEventListener("load", function() { navigator.serviceWorker.register("/sw.js").catch(function(e) { console.warn("[hors connexion] gardien non installe", e && e.message); }); });
+  }
+} catch(e) {}
 
 // Cross-promo — afficher une fois
 if(!localStorage.getItem('cp_training')){

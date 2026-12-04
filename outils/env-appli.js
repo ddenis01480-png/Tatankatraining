@@ -4,14 +4,15 @@
 //   production, TOUS les comptes acceptes comme aujourd'hui. Le Coach
 //   (propositions d'adaptation) n'est allume que pour les comptes de
 //   COMPTES_COACH (phase d'essai : David seul).
-// - Adresse exacte de la Preview coach-integre : base tatanka-test
-//   (compte fictif), Coach allume, bandeau TEST.
+// - Adresses exactes des Previews coach-integre et hors-connexion :
+//   base tatanka-test (compte fictif), Coach allume, bandeau TEST.
 // - Toute autre adresse : aucune base, connexion bloquee.
 // - Aucune donnee locale n'est deplacee, renommee ni effacee ici.
 // ============================================================
 (function () {
   var HOTES_PROD = ["tatankatraining.vercel.app", "tatankatraining-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-main-ddenis01480-1492s-projects.vercel.app"];
   var HOTE_PREVIEW = "tatankatraining-git-coach-integre-ddenis01480-1492s-projects.vercel.app";
+  var HOTES_PREVIEW = [HOTE_PREVIEW, "tatankatraining-git-hors-connexion-ddenis01480-1492s-projects.vercel.app"];
   var CONFIG_PROD = { nom: "production", url: "https://ogkrgsnnoebsvbgsngvm.supabase.co", key: "sb_publishable_KvM3k3gwBAArOFyUEd1a7A_oY0RTIom" };
   var CONFIG_TEST = { nom: "tatanka-test", url: "https://syfrtspfsevkbnnaispu.supabase.co", key: "sb_publishable_Ln5a2USE1kEL2Ep-HPQG4A_cIT1NCja" };
   // Regle unique « qui a le Coach » en production. Plus tard : droit lie a l'abonnement.
@@ -23,7 +24,7 @@
   function preparer(loc) {
     if (!adresseValide(loc)) return { autorise: false, raison: "adresse", hote: loc ? loc.hostname : "", config: null, production: false, comptesCoach: [] };
     if (HOTES_PROD.indexOf(loc.host) >= 0) return { autorise: true, raison: "", hote: loc.host, config: CONFIG_PROD, production: true, comptesCoach: COMPTES_COACH.slice() };
-    if (loc.host === HOTE_PREVIEW) return { autorise: true, raison: "", hote: loc.host, config: CONFIG_TEST, production: false, comptesCoach: null };
+    if (HOTES_PREVIEW.indexOf(loc.host) >= 0) return { autorise: true, raison: "", hote: loc.host, config: CONFIG_TEST, production: false, comptesCoach: null };
     return { autorise: false, raison: "adresse", hote: loc.hostname, config: null, production: false, comptesCoach: [] };
   }
   // Tous les comptes peuvent se connecter (comme l'appli actuelle).
@@ -35,7 +36,7 @@
   }
 
   if (typeof module !== "undefined" && module.exports) {
-    module.exports = { preparer: preparer, compteAutorise: compteAutorise, coachPour: coachPour, HOTES_PROD: HOTES_PROD, HOTE_PREVIEW: HOTE_PREVIEW, COMPTES_COACH: COMPTES_COACH, COACH: COACH };
+    module.exports = { preparer: preparer, compteAutorise: compteAutorise, coachPour: coachPour, HOTES_PROD: HOTES_PROD, HOTE_PREVIEW: HOTE_PREVIEW, HOTES_PREVIEW: HOTES_PREVIEW, COMPTES_COACH: COMPTES_COACH, COACH: COACH };
     return;
   }
 
