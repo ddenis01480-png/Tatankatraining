@@ -20,14 +20,14 @@
 // gardien : retour exact a l'appli sans gardien. Les donnees ne sont pas touchees.
 // ============================================================
 var DESACTIVE = false;
-var VERSION = "2";
+var VERSION = "3";
 var PREFIXE = "tatanka-appli-";
 var CACHE = PREFIXE + "v" + VERSION;
 var DELAI_RESEAU_MS = 4000;
 var INTERVALLE_RAFRAICHISSEMENT_MS = 10 * 60 * 1000;
 
 var PAGE = "/";
-var FICHIERS_APPLI = [PAGE, "/stockage-durable.js", "/coach-engine.js", "/manifest.json", "/icon-192.png", "/icon-512.png"];
+var FICHIERS_APPLI = [PAGE, "/stockage-durable.js", "/coach-engine.js", "/manifest.json", "/icon-192.png", "/icon-512.png", "/muscles-bison.jpg", "/muscles-bison-actif.jpg"];
 var BIBLIOTHEQUES = [
   "https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js",

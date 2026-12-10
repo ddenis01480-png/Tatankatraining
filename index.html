@@ -11,7 +11,7 @@
 //   production, TOUS les comptes acceptes comme aujourd'hui. Le Coach
 //   (propositions d'adaptation) n'est allume que pour les comptes de
 //   COMPTES_COACH (phase d'essai : David seul).
-// - Adresses exactes des Previews coach-integre et hors-connexion :
+// - Adresses exactes des Previews (coach-integre, hors-connexion, coach-seance, muscles) :
 //   base tatanka-test (compte fictif), Coach allume, bandeau TEST.
 // - Toute autre adresse : aucune base, connexion bloquee.
 // - Aucune donnee locale n'est deplacee, renommee ni effacee ici.
@@ -19,7 +19,7 @@
 (function () {
   var HOTES_PROD = ["tatankatraining.vercel.app", "tatankatraining-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-main-ddenis01480-1492s-projects.vercel.app"];
   var HOTE_PREVIEW = "tatankatraining-git-coach-integre-ddenis01480-1492s-projects.vercel.app";
-  var HOTES_PREVIEW = [HOTE_PREVIEW, "tatankatraining-git-hors-connexion-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-coach-seance-ddenis01480-1492s-projects.vercel.app"];
+  var HOTES_PREVIEW = [HOTE_PREVIEW, "tatankatraining-git-hors-connexion-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-coach-seance-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-muscles-ddenis01480-1492s-projects.vercel.app"];
   var CONFIG_PROD = { nom: "production", url: "https://ogkrgsnnoebsvbgsngvm.supabase.co", key: "sb_publishable_KvM3k3gwBAArOFyUEd1a7A_oY0RTIom" };
   var CONFIG_TEST = { nom: "tatanka-test", url: "https://syfrtspfsevkbnnaispu.supabase.co", key: "sb_publishable_Ln5a2USE1kEL2Ep-HPQG4A_cIT1NCja" };
   // Regle unique « qui a le Coach » en production. Plus tard : droit lie a l'abonnement.
@@ -1484,15 +1484,82 @@ function Tag({ label, active, onClick }) {
   );
 }
 
+// CARTE DES MUSCLES (recherche d'exercice par muscle). Lecture seule : rien n'est ecrit dans les donnees.
+// Dessin : image du personnage Tatanka (deux versions : sombre, et allumee), zones tracees a la main sur l'image.
+// Le muscle touche s'allume (version allumee visible seulement dans sa zone, bords adoucis) ; aucun contour sur les autres.
+// Groupes du moteur (coach-engine.js) regroupes en 11 zones ; un exercice est rattache a la zone de son muscle PRINCIPAL.
+const CARTE_MUSCLES = [
+  { id: "pecs", label: "Pecs", groupes: ["Pectoraux"], zones: [["F", [[468,198],[420,196],[366,203],[340,222],[333,258],[350,288],[400,300],[468,296]]]] },
+  { id: "dos", label: "Dos", groupes: ["Dos", "Trapèzes", "Lombaires"], zones: [["B", [[1105,118],[1068,150],[1010,178],[1012,200],[1040,202],[1072,240],[1100,300],[1105,300]]], ["B", [[1040,206],[990,232],[984,300],[1018,380],[1060,418],[1104,428],[1104,305],[1070,244]]]] },
+  { id: "epaules", label: "Épaules", groupes: ["Deltoïde ant.", "Deltoïde lat.", "Deltoïde post."], zones: [["F", [[340,190],[305,182],[282,212],[278,258],[294,292],[318,272],[326,226]]], ["B", [[1000,178],[950,192],[928,240],[948,272],[985,236],[1010,200]]]] },
+  { id: "biceps", label: "Biceps", groupes: ["Biceps"], zones: [["F", [[292,290],[262,300],[240,350],[244,392],[270,386],[302,330],[318,280]]]] },
+  { id: "triceps", label: "Triceps", groupes: ["Triceps"], zones: [["B", [[944,272],[905,300],[888,360],[908,388],[946,350],[972,290]]]] },
+  { id: "abdos", label: "Abdos", groupes: ["Abdominaux"], zones: [["F", [[468,302],[420,302],[408,345],[414,420],[440,470],[468,492]]]] },
+  { id: "quadriceps", label: "Quadriceps", groupes: ["Quadriceps"], zones: [["F", [[396,440],[360,470],[335,540],[338,640],[372,690],[420,682],[446,622],[452,540],[442,492]]]] },
+  { id: "adducteurs", label: "Adducteurs", groupes: ["Adducteurs"], zones: [["F", [[455,505],[442,600],[452,660],[468,640],[468,505]]]] },
+  { id: "fessiers", label: "Fessiers", groupes: ["Fessiers"], zones: [["B", [[1105,440],[1050,434],[1020,470],[1024,530],[1060,550],[1105,546]]]] },
+  { id: "ischios", label: "Ischios", groupes: ["Ischio-jambiers"], zones: [["B", [[1022,558],[1004,620],[1010,692],[1050,702],[1090,690],[1100,600],[1096,558]]]] },
+  { id: "mollets", label: "Mollets", groupes: ["Mollets"], zones: [["B", [[1002,712],[980,780],[990,832],[1030,842],[1066,800],[1062,740],[1042,708]]]] }
+];
+const CARTE_AXES = { F: 470, B: 1105 }; // axe de symetrie de chaque vue (zones tracees cote gauche, miroir automatique)
+// Contour arrondi : courbe passant par le milieu de chaque cote, les sommets servant de points de controle.
+function carteChemin(pts) {
+  const n = pts.length, mil = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  let d = "M" + mil(pts[n - 1], pts[0]).join(",");
+  for (let i = 0; i < n; i++) d += " Q" + pts[i].join(",") + " " + mil(pts[i], pts[(i + 1) % n]).join(",");
+  return d + " Z";
+}
+function carteFormes(m) {
+  return m.zones.flatMap(([vue, pts]) => { const c = CARTE_AXES[vue]; return [carteChemin(pts), carteChemin(pts.map(([x, y]) => [2 * c - x, y]))]; });
+}
+// Zone (id de CARTE_MUSCLES) d'un exercice d'apres son muscle principal ; null si non reconnu.
+function carteZoneExercice(CE, nom) {
+  if (!CE) return null;
+  const p = CE.classerExercice(cleExercice(nom), optionsMuscles(CE)).principal;
+  const z = p ? CARTE_MUSCLES.find(m => m.groupes.indexOf(p) !== -1) : null;
+  return z ? z.id : null;
+}
+function CarteMuscles({ choix, onChoix }) {
+  const m = choix ? CARTE_MUSCLES.find(x => x.id === choix) : null;
+  const IMG = { x: 140, y: 0, width: 1300, height: 1024, preserveAspectRatio: "none" };
+  return (
+    <svg viewBox="140 0 1300 1024" style={{ width: "100%", display: "block", WebkitTapHighlightColor: "transparent" }} role="img" aria-label="Choisir un muscle">
+      <defs>
+        <filter id="tt-carte-flou" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
+        <filter id="tt-carte-halo" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="14" /></filter>
+        {m && <mask id="tt-carte-masque" maskUnits="userSpaceOnUse" x="140" y="0" width="1300" height="1024">
+          <g fill="#fff" stroke="#fff" strokeWidth="6" strokeLinejoin="round" filter="url(#tt-carte-flou)">{carteFormes(m).map((d, i) => <path key={i} d={d} />)}</g>
+        </mask>}
+      </defs>
+      <image href="muscles-bison.jpg" {...IMG} />
+      {m && <g fill="#ff6600" opacity="0.5" filter="url(#tt-carte-halo)" style={{ pointerEvents: "none" }}>{carteFormes(m).map((d, i) => <path key={i} d={d} />)}</g>}
+      {m && <image href="muscles-bison-actif.jpg" {...IMG} mask="url(#tt-carte-masque)" style={{ pointerEvents: "none" }} />}
+      {CARTE_MUSCLES.map(x => (
+        <g key={x.id} onClick={() => onChoix(choix === x.id ? null : x.id)} style={{ cursor: "pointer" }} fill="transparent">
+          {carteFormes(x).map((d, i) => <path key={i} d={d} />)}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 function ExercisePicker({ onSelect, onClose }) {
   const [search, setSearch] = useState("");
   const [cat, setCat] = useState("");
+  const [muscle, setMuscle] = useState(null); // zone de CARTE_MUSCLES, ou "a_classer"
   const [customList, setCustomList] = useState(CUSTOM_EXERCISES.slice());
   const allEx = ALL_EXERCISES.concat(customList);
+  // Carte des muscles : phase d'essai, comptes du Coach seulement (comme le Coach) ; il faut le moteur pour connaitre les muscles.
+  const CEc = coachEngine(), carte = !!CEc && _aLeCoach();
+  const zoneDe = nom => carteZoneExercice(CEc, nom);
+  const aClasser = carte ? customList.filter(e => !zoneDe(e)) : [];
   const filtered = search.length > 1
     ? allEx.filter(e => e.toLowerCase().includes(search.toLowerCase()))
+    : carte && muscle === "a_classer" ? aClasser
+    : carte && muscle ? allEx.filter((e, i) => allEx.indexOf(e) === i && zoneDe(e) === muscle)
     : cat === "MES EXERCICES" ? customList
     : cat ? DB[cat] : [];
+  const choisirMuscle = id => { setMuscle(id); setCat(""); };
   const canCreate = search.length > 1 && !allEx.find(e => e.toLowerCase() === search.toLowerCase());
 
   function handleCreate() {
@@ -1507,18 +1574,33 @@ function ExercisePicker({ onSelect, onClose }) {
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.97)", zIndex: 200, display: "flex", flexDirection: "column", maxWidth: 480, margin: "0 auto" }}>
       <div style={{ padding: "16px 16px 0", display: "flex", gap: 10, alignItems: "center" }}>
-        <input autoFocus value={search} onChange={e => { setSearch(e.target.value); setCat(""); }} placeholder="Rechercher ou créer..."
+        <input autoFocus={!carte} value={search} onChange={e => { setSearch(e.target.value); setCat(""); setMuscle(null); }} placeholder="Rechercher ou créer..."
           style={{ flex: 1, background: "#1a1a1a", border: "1px solid #333", color: "#fff", borderRadius: 10, padding: "11px 14px", fontSize: 14 }} />
         <button onClick={onClose} style={{ background: "none", border: "none", color: "#555", fontSize: 22, cursor: "pointer" }}>✕</button>
       </div>
       {!search && (
         <div style={{ padding: "12px 16px 0", display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}>
           {Object.keys(DB).concat(customList.length > 0 ? ["MES EXERCICES"] : []).map(k => (
-            <Tag key={k} label={k} active={cat === k} onClick={() => setCat(k)} />
+            <Tag key={k} label={k} active={cat === k} onClick={() => { setCat(k); setMuscle(null); }} />
           ))}
         </div>
       )}
       <div style={{ flex: 1, overflowY: "auto", padding: "10px 16px 30px" }}>
+        {carte && !search && (
+          <div style={{ marginBottom: 8 }}>
+            <div style={{ fontSize: 9, color: "#ff6600", fontFamily: "monospace", fontWeight: 900, letterSpacing: 1, marginBottom: 4 }}>TOUCHE UN MUSCLE</div>
+            <CarteMuscles choix={muscle && muscle !== "a_classer" ? muscle : null} onChoix={choisirMuscle} />
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+              {CARTE_MUSCLES.map(x => (
+                <button key={x.id} onClick={() => choisirMuscle(muscle === x.id ? null : x.id)} style={muscle === x.id
+                  ? { background: "#ff6600", border: "1px solid #ff6600", color: "#000", borderRadius: 20, padding: "5px 11px", fontSize: 11, fontWeight: 800, cursor: "pointer" }
+                  : { background: "#141414", border: "1px solid #2a2a2a", color: "#888", borderRadius: 20, padding: "5px 11px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>{x.label}</button>
+              ))}
+              {aClasser.length > 0 && <button onClick={() => choisirMuscle(muscle === "a_classer" ? null : "a_classer")} style={{ background: muscle === "a_classer" ? "#FF980022" : "none", border: "1px solid #FF9800", color: "#FF9800", borderRadius: 20, padding: "5px 11px", fontSize: 11, fontWeight: 700, cursor: "pointer" }}>À classer ({aClasser.length})</button>}
+            </div>
+            {muscle && <div style={{ fontSize: 11, color: "#666", marginTop: 10 }}>{muscle === "a_classer" ? "Exercices perso sans muscle reconnu : précise-les avec le bouton « Muscles » de ta routine." : filtered.length + " exercice" + (filtered.length > 1 ? "s" : "") + " · " + CARTE_MUSCLES.find(x => x.id === muscle).label.toLowerCase()}</div>}
+          </div>
+        )}
         {canCreate && (
           <div onClick={handleCreate}
             style={{ padding: "12px 14px", background: "#1a0a0a", border: "1px solid #c0392b", borderRadius: 10, marginBottom: 8, cursor: "pointer", display: "flex", alignItems: "center", gap: 10 }}>
@@ -1530,7 +1612,7 @@ function ExercisePicker({ onSelect, onClose }) {
           </div>
         )}
         {filtered.length === 0 && !canCreate && (
-          <div style={{ color: "#333", textAlign: "center", padding: 40, fontSize: 13 }}>Sélectionnez une catégorie ou tapez un nom</div>
+          <div style={{ color: "#333", textAlign: "center", padding: carte ? 16 : 40, fontSize: 13 }}>{carte ? "Touche un muscle, choisis un matériel ou tape un nom" : "Sélectionnez une catégorie ou tapez un nom"}</div>
         )}
         {filtered.map(ex => (
           <div key={ex} onClick={() => { onSelect(ex); onClose(); }}
