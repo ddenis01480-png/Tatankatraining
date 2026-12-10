@@ -12,7 +12,8 @@ const routines = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, name: 'PERSO 
 function mondayOfThisWeek() { const d = new Date(), w = d.getDay(), m = new Date(d); m.setDate(d.getDate() - (w === 0 ? 6 : w - 1)); return m.toISOString().split('T')[0]; }
 const account = (uid, n) => ({ [NS('it3_routines', uid)]: JSON.stringify(routines), [NS('it3_sessions', uid)]: JSON.stringify(sessions(n || 40)), [NS('it3_supps', uid)]: '[{"id":1,"produit":"Creatine"}]', [NS('it3_fatigue', uid)]: '{"sleep":1}', [NS('it3_cycle', uid)]: '{"startDate":"2026-08-09","num":2}', [NS('it3_customEx', uid)]: '["Mon exo"]', [NS('it3_sns_reset', uid)]: mondayOfThisWeek(), it3_loaded_uid: uid });
 const tests = []; const t = (n, f) => tests.push([n, f]);
-const userKeys = (ls, uid) => Object.keys(ls._m).filter(k => k.endsWith('_u_' + (uid || 'user-A'))).sort().map(k => k + '=' + ls._m[k]).join('\n');
+// tt_profil_u_* = memo du statut (hors connexion), pas une donnee utilisateur : exclu de la comparaison.
+const userKeys = (ls, uid) => Object.keys(ls._m).filter(k => k.endsWith('_u_' + (uid || 'user-A')) && !k.startsWith('tt_profil_u_')).sort().map(k => k + '=' + ls._m[k]).join('\n');
 
 t('8. UN TESTEUR BETA (serveur : actif) a les droits Premium Training V1 : _isPremium vrai, plan « premium », jamais premium_plus', async () => {
   const app = await boot(mkStore(account('user-A')), { rpc: rpcActive(true) }); assert.strictEqual(prem(app), true); assert.strictEqual(planOf(app, vm.runInContext('userProfile', app.ctx)), 'premium'); assert.ok(vm.runInContext('userProfile.beta_active', app.ctx) === true);
