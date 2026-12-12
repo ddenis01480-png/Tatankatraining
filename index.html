@@ -11,7 +11,7 @@
 //   production, TOUS les comptes acceptes comme aujourd'hui. Le Coach
 //   (propositions d'adaptation) n'est allume que pour les comptes de
 //   COMPTES_COACH (phase d'essai : David seul).
-// - Adresses exactes des Previews (coach-integre, hors-connexion, coach-seance, muscles) :
+// - Adresses exactes des Previews (coach-integre, hors-connexion, coach-seance, muscles, notif-repos) :
 //   base tatanka-test (compte fictif), Coach allume, bandeau TEST.
 // - Toute autre adresse : aucune base, connexion bloquee.
 // - Aucune donnee locale n'est deplacee, renommee ni effacee ici.
@@ -19,7 +19,7 @@
 (function () {
   var HOTES_PROD = ["tatankatraining.vercel.app", "tatankatraining-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-main-ddenis01480-1492s-projects.vercel.app"];
   var HOTE_PREVIEW = "tatankatraining-git-coach-integre-ddenis01480-1492s-projects.vercel.app";
-  var HOTES_PREVIEW = [HOTE_PREVIEW, "tatankatraining-git-hors-connexion-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-coach-seance-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-muscles-ddenis01480-1492s-projects.vercel.app"];
+  var HOTES_PREVIEW = [HOTE_PREVIEW, "tatankatraining-git-hors-connexion-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-coach-seance-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-muscles-ddenis01480-1492s-projects.vercel.app", "tatankatraining-git-notif-repos-ddenis01480-1492s-projects.vercel.app"];
   var CONFIG_PROD = { nom: "production", url: "https://ogkrgsnnoebsvbgsngvm.supabase.co", key: "sb_publishable_KvM3k3gwBAArOFyUEd1a7A_oY0RTIom" };
   var CONFIG_TEST = { nom: "tatanka-test", url: "https://syfrtspfsevkbnnaispu.supabase.co", key: "sb_publishable_Ln5a2USE1kEL2Ep-HPQG4A_cIT1NCja" };
   // Regle unique « qui a le Coach » en production. Plus tard : droit lie a l'abonnement.
@@ -77,6 +77,8 @@
 <!-- Coach V2 : moteur d'analyse en lecture seule. S'il ne se charge pas, l'appli garde ses calculs V1. -->
 <script src="/stockage-durable.js"></script>
 <script src="/coach-engine.js"></script>
+<!-- Notification de fin de repos (appli fermee). S'il ne se charge pas, le minuteur marche comme avant. -->
+<script src="/notif-repos.js"></script>
 <style>
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 body { margin: 0; background: #080808; color: #fff; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
@@ -1862,6 +1864,19 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
 
 function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, setRoutines, fatigue, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, startTimer, stopTimer, playBeeps }) {
   const [showPicker, setShowPicker] = useState(false);
+  // Cloche du minuteur : notification de fin de repos meme appli fermee (notif-repos.js, reglage par appareil).
+  const [notifEtat, setNotifEtat] = useState(() => { try { return window.TatankaNotifRepos ? window.TatankaNotifRepos.etat() : "impossible"; } catch(e) { return "impossible"; } });
+  function basculerNotif() {
+    const N = window.TatankaNotifRepos; if (!N) return;
+    const e = N.etat();
+    if (e === "actif") { setNotifEtat(N.desactiver()); return; }
+    if (e === "refuse") { alert("Les notifications sont bloquées pour Tatanka. Autorise-les dans Réglages → Notifications → Tatanka, puis touche à nouveau la cloche."); return; }
+    N.activer().then(etat => {
+      setNotifEtat(etat);
+      alert("C'est activé ! À la fin de chaque repos, ton téléphone te prévient même si tu as quitté l'appli (réseau nécessaire).");
+      if (timerOn) { const reste = restTarget - restSec; if (reste >= 5) N.programmer(reste, "Repos terminé", ""); }
+    }).catch(err => { setNotifEtat(N.etat()); alert(err.message); });
+  }
   const [showHistory, setShowHistory] = useState(false);
   const [stagAlert, setStagAlert] = useState(null);
   const [replaceIdx, setReplaceIdx] = useState(null);
@@ -2109,7 +2124,10 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
       }
       setValidationToast({ setNum: setIdx + 1, exName: ex.name, rest: ex.rest || 90, isPR });
       setTimeout(() => setValidationToast(null), isPR ? 3000 : 2200);
-      startTimer(ex.name, setIdx + 1, ex.rest || 90);
+      // Texte de la notification de fin de repos (si la cloche du minuteur est allumee).
+      const prochaine = setIdx + 1 < exSets2.length ? "Prochaine série : " + ex.name + " (série " + (setIdx + 2) + ")"
+        : (() => { const nx = currentSets.exercises.slice(exIdx + 1).find(e => (e.sets || []).some(s => !s.done)); return nx ? "Exercice suivant : " + nx.name : "C'était la dernière série, bravo !"; })();
+      startTimer(ex.name, setIdx + 1, ex.rest || 90, prochaine);
       // Analyse stagnation uniquement quand la dernière série est validée
       const stagSet = exSets2[setIdx];
       if (setIdx === exSets2.length - 1 && stagSet && stagSet.weight && stagSet.reps) {
@@ -2617,7 +2635,15 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
               ? <button onClick={stopTimer} style={{ background: "#1a1a1a", border: "1px solid #2a2a2a", color: "#555", borderRadius: 6, padding: "4px 10px", fontSize: 10, cursor: "pointer", fontWeight: 700 }}>STOP</button>
               : <button onClick={() => startTimer()} style={{ background: "linear-gradient(135deg,#ff6600,#ff3300)", border: "none", color: "#fff", borderRadius: 6, padding: "5px 10px", fontSize: 10, cursor: "pointer", fontWeight: 900 }}>GO</button>
             }
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <button onClick={() => playBeeps()} title="Tester le son" style={{ background: "#1a1a1a", border: "1px solid #2a2a2a", color: "#888", borderRadius: 6, padding: "5px 8px", fontSize: 12, cursor: "pointer" }}>🔊</button>
+            {notifEtat !== "impossible" && (
+              <button onClick={basculerNotif} title="Me prévenir à la fin du repos, même appli fermée"
+                style={{ background: notifEtat === "actif" ? "#2a1400" : "#1a1a1a", border: "1px solid " + (notifEtat === "actif" ? "#ff6600" : "#2a2a2a"), color: notifEtat === "actif" ? "#ff6600" : "#555", borderRadius: 6, padding: "5px 8px", fontSize: 12, cursor: "pointer" }}>
+                {notifEtat === "actif" ? "🔔" : "🔕"}
+              </button>
+            )}
+            </div>
           </div>
         </div>
         {timerOn && (
@@ -4012,7 +4038,14 @@ function IronTraining() {
     return () => { document.removeEventListener("visibilitychange", handleVisible); clearInterval(timerRef.current); };
   }, []);
 
-  function startTimer(exName, setNum, duration) {
+  // Notification de fin de repos (notif-repos.js) : rien ne se passe si la cloche est eteinte.
+  const notifTexteRef = useRef("");
+  function notifProgrammer(secondes) {
+    try { if (window.TatankaNotifRepos) window.TatankaNotifRepos.programmer(secondes, "Repos terminé", notifTexteRef.current); } catch(e) {}
+  }
+  function notifAnnuler() { try { if (window.TatankaNotifRepos) window.TatankaNotifRepos.annuler(); } catch(e) {} }
+
+  function startTimer(exName, setNum, duration, prochaine) {
     clearInterval(timerRef.current);
     setRestSec(0);
     if (duration) { setRestTarget(duration); restTargetRef.current = duration; }
@@ -4021,9 +4054,26 @@ function IronTraining() {
     setTimerOn(true); setTimerDone(false);
     if (exName) setLastSetInfo({ exName, setNum });
     timerRef.current = setInterval(tickTimer, 1000);
+    notifTexteRef.current = prochaine || "";
+    notifProgrammer(duration || restTargetRef.current);
   }
 
+  // Repos arrete autrement que par la fin du temps (fin ou annulation de seance) : rappel annule.
+  // (Fin normale du temps : rien a annuler, la notification part au meme moment.)
+  useEffect(() => { if (!timerOn) notifAnnuler(); }, [timerOn]);
+  // Temps de repos change pendant le repos (-15 / +15) : rappel reprogramme avec le temps restant (apres 1,5 s sans toucher).
+  useEffect(() => {
+    if (!timerOnRef.current || restStartRef.current == null) return;
+    const t = setTimeout(() => {
+      if (!timerOnRef.current || restStartRef.current == null) return;
+      const reste = restTargetRef.current - Math.floor((Date.now() - restStartRef.current) / 1000);
+      if (reste >= 5) notifProgrammer(reste); else notifAnnuler();
+    }, 1500);
+    return () => clearTimeout(t);
+  }, [restTarget]);
+
   function stopTimer() {
+    notifAnnuler();
     clearInterval(timerRef.current);
     timerRef.current = null;
     timerOnRef.current = false;
