@@ -361,14 +361,31 @@ function lsGetNs(base) {
 function _copieDurable(k, valeur, avant) {
   try { if (window.TatankaDurable && TatankaDurable.estProtegee(k)) TatankaDurable.ecrire(k, valeur, avant); } catch(e) {}
 }
+// ALERTE D'ENREGISTREMENT : chaque ecriture est relue. Renvoie true (ecrit et relu), false (echec : l'utilisateur est prevenu)
+// ou null (aucun compte charge : rien n'a ete tente). En usage normal, aucun message.
 function lsSetNs(base, value) {
+  if (!_canWriteUserData()) return null;
+  let ok = false;
   try {
-    if (!_canWriteUserData()) return;
     const k = nsKey(base);
     const avant = (window.TatankaDurable && TatankaDurable.estProtegee(k)) ? localStorage.getItem(k) : null;
     localStorage.setItem(k, value);
     _copieDurable(k, value, avant);
-  } catch(e) {}
+    ok = localStorage.getItem(k) === String(value);
+  } catch(e) { ok = false; }
+  if (ok) { delete _echecsEnregistrement[base]; return true; }
+  _signalerEchecEnregistrement(base);
+  return false;
+}
+// Un seul message par type de donnee tant que l'enregistrement echoue (la seance en cours est ecrite a chaque serie).
+// La fin de seance affiche son propre message (voir saveSession) : _echecSilencieux evite d'en montrer deux.
+var _echecsEnregistrement = {}, _echecSilencieux = false;
+function _signalerEchecEnregistrement(base) {
+  if (_echecSilencieux || _echecsEnregistrement[base]) return;
+  _echecsEnregistrement[base] = true;
+  setTimeout(function() {
+    try { alert("⚠️ Ton téléphone n'a pas pu enregistrer ta dernière modification.\n\nCe qui était déjà enregistré est intact. Ne ferme pas l'appli : va dans DATA → EXPORTER MES DONNEES, puis libère de la place sur ton téléphone."); } catch(e) {}
+  }, 0);
 }
 function lsRemoveNs(base) {
   try {
@@ -913,15 +930,7 @@ function applyImport(data, current, opts) {
 function parseRir(v) { if (v === null || v === undefined || v === "") return null; const n = parseInt(v, 10); return (isNaN(n) || n < 0 || n > 10) ? null : n; }
 const KEYS = { routines: "it3_routines", sessions: "it3_sessions", fatigue: "it3_fatigue", cycle: "it3_cycle", supps: "it3_supps", customEx: "it3_customEx", classements: "it3_classements", classementsJournal: "it3_classements_journal", coachDecisions: "it3_coach_decisions", routinesHistorique: "it3_routines_historique" };
 function load(k) { try { const v = lsGetNs(k); return v ? JSON.parse(v) : null; } catch(e) { return null; } }
-function save(k, v) {
-  try {
-    lsSetNs(k, JSON.stringify(v));
-  } catch(e) {
-    if (e.name === "QuotaExceededError" || e.code === 22) {
-      alert("Stockage plein ! Exportez vos données via DATA puis supprimez les anciennes séances.");
-    }
-  }
-}
+function save(k, v) { return lsSetNs(k, JSON.stringify(v)); } // true = ecrit et relu (voir lsSetNs)
 
 function analyzeEx(history) {
   if (!history || history.length < 2) return null;
@@ -1862,7 +1871,7 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
   );
 }
 
-function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, setRoutines, fatigue, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, startTimer, stopTimer, playBeeps }) {
+function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, routines, setRoutines, fatigue, currentSets, setCurrentSets, sessionRecovered, setSessionRecovered, setTab, restSec, setRestSec, restTarget, setRestTarget, timerOn, setTimerOn, timerDone, setTimerDone, seanceStartTime, setSeanceStartTime, seanceElapsed, setSeanceElapsed, lastSetInfo, startTimer, stopTimer, playBeeps, exporter }) {
   const [showPicker, setShowPicker] = useState(false);
   // Cloche du minuteur : notification de fin de repos meme appli fermee (notif-repos.js, reglage par appareil).
   const [notifEtat, setNotifEtat] = useState(() => { try { return window.TatankaNotifRepos ? window.TatankaNotifRepos.etat() : "impossible"; } catch(e) { return "impossible"; } });
@@ -2208,8 +2217,15 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
       exercises: validExs
     };
     const updated = [...sessions, session];
+    // Rien n'est retire tant que la seance n'est pas ecrite ET relue : en cas d'echec, la seance en cours reste ouverte telle quelle.
+    _echecSilencieux = true;
+    let resultat = false; // false = echec, null = aucun compte charge : dans les deux cas la seance n'est pas enregistree
+    try { resultat = save(KEYS.sessions, updated); } finally { _echecSilencieux = false; }
+    if (resultat === false || resultat === null) {
+      if (window.confirm("⚠️ Ta séance n'a PAS pu être enregistrée sur ce téléphone.\n\nElle reste ouverte ici, rien n'est perdu : ne ferme pas l'appli.\n\nOK = exporter maintenant un fichier avec toutes tes données, cette séance comprise. Libère ensuite de la place, puis appuie de nouveau sur TERMINER.") && typeof exporter === "function") exporter(updated);
+      return;
+    }
     setSessions(updated);
-    save(KEYS.sessions, updated);
     try { lsRemoveNs("it3_current_session"); setSessionRecovered(false); } catch(e) {}
     // Sauvegarde automatique cloud
     autoBackup(updated, load(KEYS.routines), load(KEYS.cycle), load(KEYS.supps), load(KEYS.fatigue));
@@ -4260,6 +4276,8 @@ function exportData() {
       coachDecisions: load(KEYS.coachDecisions) || { version: 1, decisions: {} },
       routinesHistorique: load(KEYS.routinesHistorique) || { version: 1, versions: [] },
     };
+    // Appel avec une liste de seances (fin de seance non enregistree) : le fichier contient cette liste, derniere seance comprise.
+    if (Array.isArray(arguments[0])) data.sessions = arguments[0];
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -4308,8 +4326,8 @@ function exportData() {
   // Applique un import de facon NON destructive (voir applyImport) : ajoute, ignore les doublons, ne remplace ni ne supprime rien.
   function applyImportToApp(data, opts) {
     const r = applyImport(data, { sessions: load(KEYS.sessions), routines: load(KEYS.routines), supps: load(KEYS.supps), fatigue: load(KEYS.fatigue), cycle: load(KEYS.cycle) }, opts);
-    if (r.changed.sessions) { save(KEYS.sessions, r.sessions); setSessions(normalizeSessions(r.sessions)); }
-    if (r.changed.routines) { save(KEYS.routines, r.routines); setRoutines(r.routines); }
+    if (r.changed.sessions) { if (save(KEYS.sessions, r.sessions) !== true) { r.summary.sessionsAdded = 0; r.summary.echec = true; } else setSessions(normalizeSessions(r.sessions)); }
+    if (r.changed.routines) { if (save(KEYS.routines, r.routines) !== true) { r.summary.routinesAdded = 0; r.summary.echec = true; } else setRoutines(r.routines); }
     if (r.changed.supps) { save(KEYS.supps, r.supps); setSupps(r.supps); }
     if (r.changed.fatigue) { save(KEYS.fatigue, r.fatigue); setFatigue(r.fatigue); }
     if (r.changed.cycle) { save(KEYS.cycle, r.cycle); }
@@ -4327,14 +4345,14 @@ function exportData() {
     return r.summary;
   }
   function importSummaryText(sm) {
-    return "Import terminé (rien n'a été supprimé ni remplacé).\n- Séances ajoutées : " + sm.sessionsAdded + " (déjà présentes, ignorées : " + sm.sessionsDuplicates + (sm.sessionsConflicts ? " ; ajoutées avec un nouvel identifiant : " + sm.sessionsConflicts : "") + ")" +
+    return (sm.echec ? "⚠️ Import INCOMPLET : ton téléphone n'a pas pu tout enregistrer. Libère de la place puis recommence.\n(rien n'a été supprimé ni remplacé)" : "Import terminé (rien n'a été supprimé ni remplacé).") + "\n- Séances ajoutées : " + sm.sessionsAdded + " (déjà présentes, ignorées : " + sm.sessionsDuplicates + (sm.sessionsConflicts ? " ; ajoutées avec un nouvel identifiant : " + sm.sessionsConflicts : "") + ")" +
       "\n- Routines ajoutées : " + sm.routinesAdded + (sm.routinesDuplicates ? " (déjà présentes : " + sm.routinesDuplicates + ")" : "") + (sm.routinesRenamed ? " ; renommées « (import) » : " + sm.routinesRenamed : "") +
  (sm.decisionsAjoutees ? "\n- Décisions du coach ajoutées : " + sm.decisionsAjoutees : "") + (sm.historiqueAjoute ? "\n- Anciennes versions du programme ajoutées : " + sm.historiqueAjoute : "") +
       (sm.classementsAjoutes ? "\n- Muscles d'exercices ajoutés : " + sm.classementsAjoutes : "") + (sm.classementsConserves ? "\n- Tes choix de muscles déjà faits sont conservés : " + sm.classementsConserves : "");
   }
   function addImportedRoutines(routines, label) {
     const m = mergeRoutinesNonDestructive(load(KEYS.routines) || [], routines);
-    if (m.added > 0) { save(KEYS.routines, m.merged); setRoutines(m.merged); }
+    if (m.added > 0) { if (save(KEYS.routines, m.merged) !== true) return; setRoutines(m.merged); }
     alert("Import " + label + " terminé (rien n'a été supprimé ni remplacé) : " + m.added + " routine(s) ajoutée(s)" + (m.duplicates ? ", " + m.duplicates + " déjà présente(s)" : "") + (m.renamed ? ", " + m.renamed + " renommée(s) « (import) »" : "") + ".");
     setShowDataMenu(false);
   }
@@ -4543,7 +4561,7 @@ function exportData() {
       <div>
         {tab === "home"     && <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />}
         {tab === "routines" && <RoutinesTab routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} view={routineView} setView={setRoutineView} editing={routineEditing} setEditing={setRoutineEditing} />}
-        {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} setRoutines={setRoutines} fatigue={fatigue} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} />}
+        {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} setRoutines={setRoutines} fatigue={fatigue} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} exporter={exportData} />}
         {tab === "progress" && (window._isPremium && window._isPremium() ? <ProgressTab sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Indicateurs de progression</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
         {tab === "bilan"    && (window._isPremium && window._isPremium() ? <BilanTab fatigue={fatigue} setFatigue={setFatigue} sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Bilan mensuel & cycle</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
         {tab === "supps"    && <SupplTab supps={supps} setSupps={setSupps} />}
