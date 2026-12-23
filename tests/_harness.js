@@ -20,7 +20,7 @@ function fnSrc(sig) {
   for (let p = SRC.indexOf('{', i); p < SRC.length; p++) { if (SRC[p] === '{') d++; if (SRC[p] === '}' && --d === 0) return SRC.slice(i, p + 1); }
 }
 const GLOBALS = cut('var supabase = null;', 'function initSupabase()') + '\n' +
-  ['function initSupabase()', 'async function _loadProfile(', 'function _showAuthScreen()', 'function _hideAuthScreen()', 'async function autoBackup(', 'function _syncFromCloud()', 'function normalizeSessions('].map(fnSrc).join('\n') + '\n' +
+  ['function initSupabase()', 'async function _loadProfile(', 'function _showAuthScreen()', 'function _hideAuthScreen()', 'async function autoBackup(', 'function normalizeSessions('].map(fnSrc).join('\n') + '\n' +
   cut('const EXERCISE_NAME_FIXES', 'function save(k, v) {') + fnSrc('function save(k, v) {');
 const COMP_HEAD = cut('function IronTraining() {', 'useEffect(() => { save(KEYS.routines, routines); }, [routines]);', true);
 const STATE_NAMES = [...COMP_HEAD.matchAll(/const \[(\w+), (\w+)\] = useState/g)].map(m => m[1]);

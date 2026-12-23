@@ -542,7 +542,6 @@ function initSupabase() {
           await _loadProfile(session.user.id, session.user.email);
           if (window.location.search.includes('payment=success')) { await _activateTrainingPremium(); }
           _hideAuthScreen();
-          _syncFromCloud();
           (typeof syncClassements === "function" && syncClassements("connexion"));
           _relancerSauvegarde("connexion");
           _majIndicateurReseau();
@@ -712,25 +711,39 @@ async function autoBackup(sessions, routines, cycle, supps, fatigue) {
   } catch(e) { _majIndicateurReseau(); }
 }
 
-function _syncFromCloud() {
-  // Charger backup si localStorage vide
-  try {
-    var deviceId = localStorage.getItem('tt_device_id');
-    if (!deviceId) return;
-    var localSessions = JSON.parse(localStorage.getItem('it3_sessions') || '[]');
-    if (localSessions.length > 0) return; // Données locales OK
-    fetch(SB_URL + '/rest/v1/backups?device_id=eq.' + encodeURIComponent(deviceId) + '&select=*', {
-      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY }
-    }).then(function(r) { return r.json(); }).then(function(data) {
-      if (data && data[0] && data[0].sessions && data[0].sessions.length > 0) {
-        localStorage.setItem('it3_sessions', JSON.stringify(data[0].sessions));
-        if (data[0].routines) localStorage.setItem('it3_routines', JSON.stringify(data[0].routines));
-        if (data[0].cycle) localStorage.setItem('it3_cycle', JSON.stringify(data[0].cycle));
-        if (data[0].supps) localStorage.setItem('it3_supps', JSON.stringify(data[0].supps));
-        window.location.reload(); // Recharger avec les données restaurées
-      }
-    }).catch(function(){});
-  } catch(e) {}
+// RESTAURATION CLOUD : a la demande seulement, avec l'identite du compte (la base ne montre a chacun que ses propres sauvegardes).
+// Lecture seule cote cloud ; cote appareil, tout passe par l'import par ajout (applyImport) : rien n'est remplace ni supprime.
+async function listerSauvegardesCloud() {
+  if (!supabase || !currentUser || _horsLigne) throw new Error("Connexion internet nécessaire pour lire tes sauvegardes.");
+  var rep = await supabase.from("backups").select("device_id,backed_up_at,routines,derniere:sessions->-1->>date").eq("user_id", currentUser.id).order("backed_up_at", { ascending: false });
+  if (rep.error) throw new Error("Lecture des sauvegardes impossible. Réessaie dans un instant.");
+  var ici = null; try { ici = localStorage.getItem("tt_device_id"); } catch(e) {}
+  return (rep.data || []).map(function(l) { return decrireSauvegarde(l, ici); });
+}
+function decrireSauvegarde(l, ici) {
+  var p = String(l.device_id).split("#"), type = p[1] === "jour" ? "gardee" : p[1] === "ecart" ? "ecartee" : "principale";
+  var t = String(l.backed_up_at || ""); if (t && !/Z$|[+-]\d{2}:?\d{2}$/.test(t)) t += "Z"; // la base enregistre l'heure universelle, sans l'indiquer
+  return { id: l.device_id, le: t, type: type, cetAppareil: !!ici && p[0] === ici, routines: Array.isArray(l.routines) ? l.routines.length : 0, derniere: l.derniere || null };
+}
+async function lireSauvegardeCloud(id) {
+  if (!supabase || !currentUser || _horsLigne) throw new Error("Connexion internet nécessaire pour lire tes sauvegardes.");
+  var rep = await supabase.from("backups").select("sessions,routines,cycle,supps,fatigue").eq("user_id", currentUser.id).eq("device_id", id).single();
+  if (rep.error || !rep.data) throw new Error("Lecture de cette sauvegarde impossible. Réessaie dans un instant.");
+  return rep.data;
+}
+// Ce que la sauvegarde contient et que l'appareil n'a pas. Aucune ecriture.
+function manquantsSauvegarde(sauvegarde, actuel) {
+  var nb = function(s) { return ((s && s.exercises) || []).reduce(function(a, e) { return a + ((e && e.sets) || []).length; }, 0); };
+  var ids = {}; (actuel.sessions || []).forEach(function(s) { if (s && s.id !== undefined && s.id !== null) ids[String(s.id)] = nb(s); });
+  // Seance deja la (meme identifiant, au moins autant de series) : ignoree, meme si un detail d'ecriture differe.
+  var candidates = (Array.isArray(sauvegarde.sessions) ? sauvegarde.sessions : []).filter(function(s) { return !(s && ids[String(s.id)] >= nb(s)); });
+  var avant = {}; (actuel.sessions || []).forEach(function(s) { avant[sessionSignature(s)] = 1; });
+  var seances = candidates.filter(function(s) { return s && typeof s.date === "string" && Array.isArray(s.exercises) && !avant[sessionSignature(s)]; });
+  var sigs = {}, noms = {}; (actuel.routines || []).forEach(function(r) { if (r && r.name) { sigs[routineSignature(r)] = 1; noms[String(r.name).toLowerCase()] = 1; } });
+  var routines = (Array.isArray(sauvegarde.routines) ? sauvegarde.routines : []).filter(function(r) { return r && typeof r.name === "string" && r.name && Array.isArray(r.exercises) && !sigs[routineSignature(r)]; })
+    .map(function(r) { return { routine: r, dejaCeNom: !!noms[r.name.toLowerCase()] }; });
+  var supps = mergeSuppsNonDestructive(actuel.supps || [], sauvegarde.supps); 
+  return { total: Array.isArray(sauvegarde.sessions) ? sauvegarde.sessions.length : 0, seances: seances, routines: routines, supps: supps.merged.slice((actuel.supps || []).length) };
 }
 
 // Fonctions auth globales - même style que Tatanka Nutrition
@@ -1752,43 +1765,6 @@ function MusclesPanel({ nom, onClose, onSaved }) {
   );
 }
 
-// PROGRAMME RESTAURABLE : avant toute suppression, modification, reparation ou restauration, le programme actuel est range dans
-// l'archive deja utilisee par le coach (it3_routines_historique). Rien n'est modifie si l'archivage echoue.
-// Archives posees par l'utilisateur (champ « motif ») : les 60 plus recentes sont gardees ; celles du coach ne sont jamais retirees.
-const MAX_ARCHIVES_MANUELLES = 60;
-function archiverProgramme(motif, le) {
-  const actuelles = load(KEYS.routines);
-  if (!Array.isArray(actuelles) || !actuelles.length) return true; // rien a perdre
-  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [];
-  const derniere = versions[versions.length - 1];
-  if (derniere && JSON.stringify(derniere.routines) === JSON.stringify(actuelles)) return true; // deja archive a l'identique
-  let suite = versions.concat([{ le: le, proposition: null, motif: motif, routines: actuelles }]);
-  let trop = suite.filter(v => v && v.motif).length - MAX_ARCHIVES_MANUELLES;
-  if (trop > 0) suite = suite.filter(v => !(v && v.motif && trop-- > 0));
-  return _ecrireVerifie(KEYS.routinesHistorique, { version: 1, versions: suite });
-}
-// Anciens programmes restaurables, du plus recent au plus ancien, sans celui qui est identique au programme actuel.
-function programmesArchives(actuelles) {
-  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [], vues = new Set([JSON.stringify(actuelles || [])]), out = [];
-  for (let i = versions.length - 1; i >= 0; i--) {
-    const v = versions[i]; if (!v || !Array.isArray(v.routines) || !v.routines.length || !v.routines.every(r => r && r.name && Array.isArray(r.exercises))) continue;
-    const sig = JSON.stringify(v.routines); if (vues.has(sig)) continue; vues.add(sig); out.push(v);
-  }
-  return out;
-}
-function motifArchive(v) {
-  if (v.motif) return "Avant " + v.motif;
-  return /\|annulation$/.test(String(v.proposition)) ? "Avant l'annulation d'une décision du coach" : "Avant un changement proposé par le coach";
-}
-function dateArchive(le) { try { const d = new Date(le); return isNaN(d.getTime()) ? "Date inconnue" : d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) + " à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); } catch(e) { return "Date inconnue"; } }
-// Remet un ancien programme. Le programme actuel est archive d'abord : on peut donc toujours revenir en arriere. Seances jamais touchees.
-function restaurerProgramme(version, le) {
-  if (!version || !Array.isArray(version.routines) || !version.routines.length || !_canWriteUserData()) return null;
-  if (!archiverProgramme("une restauration", le)) return null;
-  const copie = JSON.parse(JSON.stringify(version.routines));
-  return _ecrireVerifie(KEYS.routines, copie) ? copie : null;
-}
-
 function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, editing, setEditing }) {
   const [showPicker, setShowPicker] = useState(false);
   const [musclesEx, setMusclesEx] = useState(null); // nom de l'exercice dont on precise les muscles
@@ -1947,6 +1923,105 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
       ))}
       <button onClick={() => setShowPicker(true)} style={{ width: "100%", background: "#0f0f0f", border: "1px dashed #ff6600", color: "#ff6600", borderRadius: 10, padding: "11px", fontSize: 12, cursor: "pointer", fontWeight: 700, marginBottom: 12 }}>+ AJOUTER EXERCICE</button>
       <Btn primary label="SAUVEGARDER" onClick={saveRoutine} style={{ width: "100%" }} />
+    </div>
+  );
+}
+
+// PROGRAMME RESTAURABLE : avant toute suppression, modification, reparation ou restauration, le programme actuel est range dans
+// l'archive deja utilisee par le coach (it3_routines_historique). Rien n'est modifie si l'archivage echoue.
+// Archives posees par l'utilisateur (champ « motif ») : les 60 plus recentes sont gardees ; celles du coach ne sont jamais retirees.
+const MAX_ARCHIVES_MANUELLES = 60;
+function archiverProgramme(motif, le) {
+  const actuelles = load(KEYS.routines);
+  if (!Array.isArray(actuelles) || !actuelles.length) return true; // rien a perdre
+  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [];
+  const derniere = versions[versions.length - 1];
+  if (derniere && JSON.stringify(derniere.routines) === JSON.stringify(actuelles)) return true; // deja archive a l'identique
+  let suite = versions.concat([{ le: le, proposition: null, motif: motif, routines: actuelles }]);
+  let trop = suite.filter(v => v && v.motif).length - MAX_ARCHIVES_MANUELLES;
+  if (trop > 0) suite = suite.filter(v => !(v && v.motif && trop-- > 0));
+  return _ecrireVerifie(KEYS.routinesHistorique, { version: 1, versions: suite });
+}
+// Anciens programmes restaurables, du plus recent au plus ancien, sans celui qui est identique au programme actuel.
+function programmesArchives(actuelles) {
+  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [], vues = new Set([JSON.stringify(actuelles || [])]), out = [];
+  for (let i = versions.length - 1; i >= 0; i--) {
+    const v = versions[i]; if (!v || !Array.isArray(v.routines) || !v.routines.length || !v.routines.every(r => r && r.name && Array.isArray(r.exercises))) continue;
+    const sig = JSON.stringify(v.routines); if (vues.has(sig)) continue; vues.add(sig); out.push(v);
+  }
+  return out;
+}
+function motifArchive(v) {
+  if (v.motif) return "Avant " + v.motif;
+  return /\|annulation$/.test(String(v.proposition)) ? "Avant l'annulation d'une décision du coach" : "Avant un changement proposé par le coach";
+}
+function dateArchive(le) { try { const d = new Date(le); return isNaN(d.getTime()) ? "Date inconnue" : d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) + " à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); } catch(e) { return "Date inconnue"; } }
+// Remet un ancien programme. Le programme actuel est archive d'abord : on peut donc toujours revenir en arriere. Seances jamais touchees.
+function restaurerProgramme(version, le) {
+  if (!version || !Array.isArray(version.routines) || !version.routines.length || !_canWriteUserData()) return null;
+  if (!archiverProgramme("une restauration", le)) return null;
+  const copie = JSON.parse(JSON.stringify(version.routines));
+  return _ecrireVerifie(KEYS.routines, copie) ? copie : null;
+}
+
+// Ecran de restauration cloud : une liste, puis ce qui manque sur cet appareil, puis un bouton. Rien n'est coche a la place de
+// l'utilisateur quand une routine du meme nom existe deja (elle serait ajoutee a cote, jamais a la place).
+function RestaurationCloud({ onClose, onAjouter }) {
+  const [etat, setEtat] = useState({ etape: "chargement" });
+  const [choix, setChoix] = useState({ seances: true, supps: false, routines: {} });
+  const erreur = e => setEtat({ etape: "message", texte: (e && e.message) || "Lecture impossible." });
+  const lister = () => { setEtat({ etape: "chargement" }); listerSauvegardesCloud().then(liste => setEtat(liste.length ? { etape: "liste", liste } : { etape: "message", texte: "Aucune sauvegarde dans le cloud pour ce compte." })).catch(erreur); };
+  useEffect(() => { lister(); }, []);
+  function ouvrir(l) {
+    setEtat({ etape: "chargement" });
+    lireSauvegardeCloud(l.id).then(d => {
+      const m = manquantsSauvegarde(d, { sessions: load(KEYS.sessions) || [], routines: load(KEYS.routines) || [], supps: load(KEYS.supps) || [] });
+      const routines = {}; m.routines.forEach((x, i) => { routines[i] = !x.dejaCeNom; });
+      setChoix({ seances: true, supps: false, routines }); setEtat({ etape: "choix", l, d, m });
+    }).catch(erreur);
+  }
+  function ajouter() {
+    const { d, m } = etat;
+    const texte = onAjouter({ sessions: choix.seances ? m.seances : [], routines: m.routines.filter((x, i) => choix.routines[i]).map(x => x.routine), supps: choix.supps ? m.supps : [], cycle: d.cycle, fatigue: d.fatigue });
+    setEtat({ etape: "message", texte });
+  }
+  const jour = d => { try { return new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long" }); } catch(e) { return d; } };
+  const TYPES = { principale: "Dernière sauvegarde", gardee: "Version précédente", ecartee: "Mise à part (incomplète)" };
+  const case1 = (coche, action, texte, detail) => (
+    <label style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderBottom: "1px solid #1d1d1d", color: "#fff", fontSize: 13, lineHeight: 1.4 }}>
+      <input type="checkbox" checked={!!coche} onChange={action} style={{ width: 20, height: 20, flexShrink: 0, accentColor: "#ff6600" }} />
+      <span>{texte}{detail && <span style={{ display: "block", fontSize: 11, color: "#999" }}>{detail}</span>}</span>
+    </label>);
+  const m = etat.m, rien = m && !m.seances.length && !m.routines.length && !m.supps.length;
+  const auMoinsUn = m && ((choix.seances && m.seances.length) || (choix.supps && m.supps.length) || m.routines.some((x, i) => choix.routines[i]));
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 110, background: "#080808", overflowY: "auto", padding: "calc(env(safe-area-inset-top, 0px) + 28px) 16px 40px" }}>
+      <div style={{ maxWidth: 480, margin: "0 auto" }}>
+        <h2 style={{ margin: "0 0 6px", fontSize: 20, fontWeight: 900, color: "#ff6600" }}>Restaurer depuis le cloud</h2>
+        <div style={{ fontSize: 12, color: "#aaa", lineHeight: 1.5, marginBottom: 16 }}>Ce qui manque sur cet appareil est ajouté. Rien n'est remplacé ni supprimé.</div>
+        {etat.etape === "chargement" && <div style={{ color: "#aaa", fontSize: 13, padding: "20px 0" }}>Lecture de tes sauvegardes…</div>}
+        {etat.etape === "message" && <div style={{ color: "#fff", fontSize: 14, lineHeight: 1.5, padding: "10px 0 20px", whiteSpace: "pre-line" }}>{etat.texte}</div>}
+        {etat.etape === "liste" && etat.liste.map(l => (
+          <Card key={l.id} style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#fff" }}>{dateArchive(l.le)}</div>
+              <div style={{ fontSize: 11, color: l.type === "ecartee" ? "#FFB300" : "#aaa", marginTop: 3 }}>{TYPES[l.type]} · {l.cetAppareil ? "cet appareil" : "autre appareil"}</div>
+              <div style={{ fontSize: 11, color: "#888", marginTop: 2 }}>{l.derniere ? "Dernière séance : " + jour(l.derniere) : "Aucune séance"} · {l.routines} routine{l.routines > 1 ? "s" : ""}</div>
+            </div>
+            <Btn small primary label="Voir" onClick={() => ouvrir(l)} />
+          </Card>))}
+        {etat.etape === "choix" && <div>
+          <div style={{ fontSize: 13, color: "#ccc", marginBottom: 10, lineHeight: 1.5 }}>Sauvegarde du {dateArchive(etat.l.le)} : {m.total} séance{m.total > 1 ? "s" : ""}.</div>
+          {rien ? <div style={{ fontSize: 14, color: "#4CAF50", fontWeight: 700, padding: "8px 0 16px" }}>Tout est déjà sur cet appareil.</div> : <div>
+            {m.seances.length > 0 && case1(choix.seances, () => setChoix(c => ({ ...c, seances: !c.seances })), m.seances.length + " séance" + (m.seances.length > 1 ? "s" : "") + " manquante" + (m.seances.length > 1 ? "s" : ""))}
+            {m.routines.map((x, i) => <div key={i}>{case1(choix.routines[i], () => setChoix(c => ({ ...c, routines: { ...c.routines, [i]: !c.routines[i] } })), "Routine « " + x.routine.name + " »", x.dejaCeNom ? "Tu en as déjà une de ce nom, différente : celle-ci serait ajoutée à côté." : null)}</div>)}
+            {m.supps.length > 0 && case1(choix.supps, () => setChoix(c => ({ ...c, supps: !c.supps })), m.supps.length + " supplément" + (m.supps.length > 1 ? "s" : "") + " manquant" + (m.supps.length > 1 ? "s" : ""))}
+            <Btn primary disabled={!auMoinsUn} label="AJOUTER À CET APPAREIL" onClick={ajouter} style={{ width: "100%", padding: "14px", marginTop: 16 }} />
+          </div>}
+        </div>}
+        {etat.etape === "choix" && <button onClick={lister} style={{ width: "100%", background: "none", border: "1px solid #2a2a2a", color: "#aaa", borderRadius: 10, padding: "12px", fontSize: 12, fontWeight: 700, cursor: "pointer", marginTop: 10 }}>Voir une autre sauvegarde</button>}
+        <button onClick={onClose} style={{ width: "100%", background: "none", border: "none", color: "#aaa", padding: "14px", fontSize: 13, cursor: "pointer", marginTop: 6 }}>Fermer</button>
+      </div>
     </div>
   );
 }
@@ -3976,6 +4051,7 @@ function IronTraining() {
   const [supps, setSupps] = useState(readSuppsState);
   const [showDataMenu, setShowDataMenu] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [showCloud, setShowCloud] = useState(false);
   const importRef = useRef(null);
 
   const PROG_VERSION = "v6-notes-2026d";
@@ -4424,6 +4500,16 @@ function exportData() {
     }
     return r.summary;
   }
+  // Restauration cloud : programme archive d'abord, puis import par ajout, puis nouvelle sauvegarde cloud complete.
+  function ajouterDepuisCloud(data) {
+    if (data.routines.length && !archiverProgramme("une restauration depuis le cloud", Date.now())) return "Enregistrement impossible sur cet appareil : rien n'a été modifié.";
+    const sm = applyImportToApp(data, {});
+    if (sm.echec) return "⚠️ Ton téléphone n'a pas pu tout enregistrer. Rien n'a été supprimé. Libère de la place puis recommence.";
+    const p = (n, mot) => n + " " + mot + (n > 1 ? "s" : ""), l = [];
+    if (sm.sessionsAdded) l.push(p(sm.sessionsAdded, "séance")); if (sm.routinesAdded) l.push(p(sm.routinesAdded, "routine")); if (sm.suppsAdded) l.push(p(sm.suppsAdded, "supplément"));
+    if (l.length) autoBackup(load(KEYS.sessions), load(KEYS.routines), load(KEYS.cycle), load(KEYS.supps), load(KEYS.fatigue));
+    return l.length ? "✓ Ajouté : " + l.join(", ") + ".\nRien n'a été remplacé ni supprimé." : "Tout était déjà sur cet appareil : rien à ajouter.";
+  }
   function importSummaryText(sm) {
     return (sm.echec ? "⚠️ Import INCOMPLET : ton téléphone n'a pas pu tout enregistrer. Libère de la place puis recommence.\n(rien n'a été supprimé ni remplacé)" : "Import terminé (rien n'a été supprimé ni remplacé).") + "\n- Séances ajoutées : " + sm.sessionsAdded + " (déjà présentes, ignorées : " + sm.sessionsDuplicates + (sm.sessionsConflicts ? " ; ajoutées avec un nouvel identifiant : " + sm.sessionsConflicts : "") + ")" +
       "\n- Routines ajoutées : " + sm.routinesAdded + (sm.routinesDuplicates ? " (déjà présentes : " + sm.routinesDuplicates + ")" : "") + (sm.routinesRenamed ? " ; renommées « (import) » : " + sm.routinesRenamed : "") +
@@ -4539,6 +4625,8 @@ function exportData() {
       {/* INPUT FICHIER CACHÉ */}
       <input ref={importRef} type="file" accept=".json,.csv,.xlsx,.xls" onChange={importData} style={{ display: "none" }} />
 
+      {showCloud && <RestaurationCloud onClose={() => setShowCloud(false)} onAjouter={ajouterDepuisCloud} />}
+
       {/* MENU DONNÉES */}
       {showDataMenu && (
         <div style={{ position: "fixed", inset: 0, zIndex: 100, display: "flex", alignItems: "flex-end" }} onClick={() => setShowDataMenu(false)}>
@@ -4556,6 +4644,9 @@ function exportData() {
             </button>
             <button onClick={() => importRef.current.click()} style={{ width: "100%", background: "linear-gradient(135deg,#ff6600,#ff3300)", border: "none", color: "#fff", borderRadius: 10, padding: "14px", fontSize: 13, fontWeight: 900, cursor: "pointer", marginBottom: 10, letterSpacing: "0.04em" }}>
               IMPORTER JSON / CSV / EXCEL
+            </button>
+            <button onClick={() => { setShowDataMenu(false); setShowCloud(true); }} style={{ width: "100%", background: "#1a1a1a", border: "1px solid #2a2a2a", color: "#fff", borderRadius: 10, padding: "14px", fontSize: 13, fontWeight: 900, cursor: "pointer", marginBottom: 10, letterSpacing: "0.04em" }}>
+              ↩ RESTAURER DEPUIS LE CLOUD
             </button>
             <div style={{ fontSize: 9, color: "#333", fontFamily: "monospace", textAlign: "center", marginTop: 4 }}>
               Import = fusion sans perte de donnees existantes
