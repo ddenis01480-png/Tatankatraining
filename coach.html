@@ -1731,10 +1731,49 @@ function MusclesPanel({ nom, onClose, onSaved }) {
   );
 }
 
+// PROGRAMME RESTAURABLE : avant toute suppression, modification, reparation ou restauration, le programme actuel est range dans
+// l'archive deja utilisee par le coach (it3_routines_historique). Rien n'est modifie si l'archivage echoue.
+// Archives posees par l'utilisateur (champ « motif ») : les 60 plus recentes sont gardees ; celles du coach ne sont jamais retirees.
+const MAX_ARCHIVES_MANUELLES = 60;
+function archiverProgramme(motif, le) {
+  const actuelles = load(KEYS.routines);
+  if (!Array.isArray(actuelles) || !actuelles.length) return true; // rien a perdre
+  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [];
+  const derniere = versions[versions.length - 1];
+  if (derniere && JSON.stringify(derniere.routines) === JSON.stringify(actuelles)) return true; // deja archive a l'identique
+  let suite = versions.concat([{ le: le, proposition: null, motif: motif, routines: actuelles }]);
+  let trop = suite.filter(v => v && v.motif).length - MAX_ARCHIVES_MANUELLES;
+  if (trop > 0) suite = suite.filter(v => !(v && v.motif && trop-- > 0));
+  return _ecrireVerifie(KEYS.routinesHistorique, { version: 1, versions: suite });
+}
+// Anciens programmes restaurables, du plus recent au plus ancien, sans celui qui est identique au programme actuel.
+function programmesArchives(actuelles) {
+  const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [], vues = new Set([JSON.stringify(actuelles || [])]), out = [];
+  for (let i = versions.length - 1; i >= 0; i--) {
+    const v = versions[i]; if (!v || !Array.isArray(v.routines) || !v.routines.length || !v.routines.every(r => r && r.name && Array.isArray(r.exercises))) continue;
+    const sig = JSON.stringify(v.routines); if (vues.has(sig)) continue; vues.add(sig); out.push(v);
+  }
+  return out;
+}
+function motifArchive(v) {
+  if (v.motif) return "Avant " + v.motif;
+  return /\|annulation$/.test(String(v.proposition)) ? "Avant l'annulation d'une décision du coach" : "Avant un changement proposé par le coach";
+}
+function dateArchive(le) { try { const d = new Date(le); return isNaN(d.getTime()) ? "Date inconnue" : d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) + " à " + d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); } catch(e) { return "Date inconnue"; } }
+// Remet un ancien programme. Le programme actuel est archive d'abord : on peut donc toujours revenir en arriere. Seances jamais touchees.
+function restaurerProgramme(version, le) {
+  if (!version || !Array.isArray(version.routines) || !version.routines.length || !_canWriteUserData()) return null;
+  if (!archiverProgramme("une restauration", le)) return null;
+  const copie = JSON.parse(JSON.stringify(version.routines));
+  return _ecrireVerifie(KEYS.routines, copie) ? copie : null;
+}
+
 function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, editing, setEditing }) {
   const [showPicker, setShowPicker] = useState(false);
   const [musclesEx, setMusclesEx] = useState(null); // nom de l'exercice dont on precise les muscles
   const [, setMusclesMaj] = useState(0);
+  const [showArchives, setShowArchives] = useState(false);
+  const ARCHIVE_ECHEC = "Enregistrement impossible sur cet appareil : rien n'a été modifié.";
   const CEm = coachEngine(), optsM = optionsMuscles(CEm);
   const aPreciser = ex => !!CEm && !estActivation(ex) && !CEm.classerExercice(cleExercice(ex.name), optsM).principal;
   const DC = { "LUNDI": "#FF6600", "MARDI": "#4CAF50", "MERCREDI": "#FFC107", "JEUDI": "#FF6600", "VENDREDI": "#4CAF50" };
@@ -1743,13 +1782,25 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
   function editRoutine(r) { setEditing(JSON.parse(JSON.stringify(r))); setView("edit"); }
   function saveRoutine() {
     if (!editing.name.trim()) return alert("Donne un nom");
-    const updated = routines.find(r => r.id === editing.id) ? routines.map(r => r.id === editing.id ? editing : r) : [...routines, editing];
-    setRoutines(updated); save(KEYS.routines, updated); setView("list");
+    const avant = routines.find(r => r.id === editing.id);
+    const updated = avant ? routines.map(r => r.id === editing.id ? editing : r) : [...routines, editing];
+    if (avant && JSON.stringify(avant) !== JSON.stringify(editing) && !archiverProgramme("la modification de « " + avant.name + " »", Date.now())) return alert(ARCHIVE_ECHEC);
+    if (save(KEYS.routines, updated) === false) return; // message deja affiche ; l'ecran d'edition reste ouvert
+    setRoutines(updated); setView("list");
   }
   function deleteRoutine(id) {
-    if (!confirm("Supprimer cette routine ?")) return;
+    if (!confirm("Supprimer cette routine ? Tu pourras la retrouver avec « Restaurer un ancien programme ».")) return;
+    const r0 = routines.find(r => r.id === id);
+    if (!archiverProgramme("la suppression de « " + ((r0 && r0.name) || "routine") + " »", Date.now())) return alert(ARCHIVE_ECHEC);
     const updated = routines.filter(r => r.id !== id);
-    setRoutines(updated); save(KEYS.routines, updated);
+    if (save(KEYS.routines, updated) === false) return;
+    setRoutines(updated);
+  }
+  function restaurer(v) {
+    if (!confirm("Remettre ce programme ?\n\nTon programme actuel est gardé dans la liste : tu pourras y revenir. Tes séances ne changent pas.")) return;
+    const res = restaurerProgramme(v, Date.now());
+    if (!res) return alert(ARCHIVE_ECHEC);
+    setRoutines(res); setShowArchives(false);
   }
   function moveEx(idx, dir) {
     const exs = [...editing.exercises]; const s = idx + dir;
@@ -1781,6 +1832,18 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
         </Card>
       ))}
       <Btn primary label="+ NOUVELLE ROUTINE" onClick={newRoutine} style={{ width: "100%", marginTop: 8 }} />
+      {(() => { const archives = programmesArchives(routines); if (!archives.length) return null; return (
+        <div style={{ marginTop: 10 }}>
+          <button onClick={() => setShowArchives(o => !o)} style={{ width: "100%", background: "none", border: "1px solid #2a2a2a", color: "#aaa", borderRadius: 10, padding: "12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{showArchives ? "Fermer" : "↩ Restaurer un ancien programme"}</button>
+          {showArchives && archives.map((v, i) => (
+            <Card key={i} style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: "#fff" }}>{dateArchive(v.le)}</div>
+              <div style={{ fontSize: 11, color: "#999", marginTop: 3, lineHeight: 1.45 }}>{motifArchive(v)}</div>
+              <div style={{ fontSize: 11, color: "#777", margin: "3px 0 10px", lineHeight: 1.45 }}>{v.routines.length} routine{v.routines.length > 1 ? "s" : ""} : {v.routines.map(r => r.name).join(", ")}</div>
+              <Btn small primary label="Restaurer" onClick={() => restaurer(v)} />
+            </Card>
+          ))}
+        </div>); })()}
     </div>
   );
 
@@ -4514,7 +4577,11 @@ function exportData() {
               📅 RÉINITIALISER DATE DU CYCLE
             </button>
             <button onClick={() => {
-              if (confirm("Réparer l'app ? Les routines seront réinitialisées, vos séances sont conservées.")) {
+              if (confirm("Réparer l'app ? Les routines seront réinitialisées, vos séances sont conservées. Ton programme actuel est gardé : tu pourras le retrouver dans ROUTINES → Restaurer un ancien programme." + (currentSets ? "\n\n⚠️ Ta séance en cours sera effacée." : ""))) {
+                // Programme lisible : range dans l'archive. Programme illisible : copie brute de securite. Au moindre echec, on ne touche a rien.
+                const brut = lsGetNs(KEYS.routines), lisible = Array.isArray(load(KEYS.routines));
+                const range = lisible ? archiverProgramme("une réparation de l'appli", Date.now()) : (!brut || lsSetNs(KEYS.routines + "_backup_" + Date.now(), brut) === true);
+                if (!range) { alert("Enregistrement impossible sur cet appareil : rien n'a été modifié."); return; }
                 ["it3_current_session","it3_prog_version",KEYS.routines].forEach(k => { try { lsRemoveNs(k); } catch(e) {} });
                 window.location.reload();
               }
