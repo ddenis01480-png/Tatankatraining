@@ -1830,7 +1830,7 @@ function RoutinesTab({ routines, setRoutines, onStartSession, view, setView, edi
       ))}
       <Btn primary label="+ NOUVELLE ROUTINE" onClick={newRoutine} style={{ width: "100%", marginTop: 8 }} />
       {(() => { const archives = programmesArchives(routines); if (!archives.length) return null; return (
-        <div style={{ marginTop: 10 }}>
+        <div style={{ marginTop: 10, paddingBottom: showArchives ? 80 : 0 }}>
           <button onClick={() => setShowArchives(o => !o)} style={{ width: "100%", background: "none", border: "1px solid #2a2a2a", color: "#aaa", borderRadius: 10, padding: "12px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>{showArchives ? "Fermer" : "↩ Restaurer un ancien programme"}</button>
           {showArchives && archives.map((v, i) => (
             <Card key={i} style={{ marginTop: 8 }}>
@@ -1977,7 +1977,7 @@ function RestaurationCloud({ onClose, onAjouter }) {
     lireSauvegardeCloud(l.id).then(d => {
       const m = manquantsSauvegarde(d, { sessions: load(KEYS.sessions) || [], routines: load(KEYS.routines) || [], supps: load(KEYS.supps) || [] });
       const routines = {}; m.routines.forEach((x, i) => { routines[i] = !x.dejaCeNom; });
-      setChoix({ seances: true, supps: false, routines }); setEtat({ etape: "choix", l, d, m });
+      setChoix({ seances: true, supps: !(load(KEYS.supps) || []).length, routines }); setEtat({ etape: "choix", l, d, m });
     }).catch(erreur);
   }
   function ajouter() {
@@ -1995,7 +1995,7 @@ function RestaurationCloud({ onClose, onAjouter }) {
   const m = etat.m, rien = m && !m.seances.length && !m.routines.length && !m.supps.length;
   const auMoinsUn = m && ((choix.seances && m.seances.length) || (choix.supps && m.supps.length) || m.routines.some((x, i) => choix.routines[i]));
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 110, background: "#080808", overflowY: "auto", padding: "calc(env(safe-area-inset-top, 0px) + 28px) 16px 40px" }}>
+    <div style={{ position: "fixed", inset: 0, zIndex: 110, background: "#080808", overflowY: "auto", padding: "calc(env(safe-area-inset-top, 0px) + 28px) 16px 150px" }}>
       <div style={{ maxWidth: 480, margin: "0 auto" }}>
         <h2 style={{ margin: "0 0 6px", fontSize: 20, fontWeight: 900, color: "#ff6600" }}>Restaurer depuis le cloud</h2>
         <div style={{ fontSize: 12, color: "#aaa", lineHeight: 1.5, marginBottom: 16 }}>Ce qui manque sur cet appareil est ajouté. Rien n'est remplacé ni supprimé.</div>
