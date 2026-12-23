@@ -452,6 +452,19 @@ function _activerHorsLigne(raison) {
 function _sauvegardeEnAttente() {
   try { return !!(currentUser && currentUser.id && localStorage.getItem(nsKey(CLE_SAUVEGARDE_ATTENTE))); } catch(e) { return false; }
 }
+// Ce que l'appli annonce au serveur pour qu'il verifie que tout est arrive : nombre de seances, de series, et empreinte du contenu.
+// Meme calcul que supabase/functions/training-backup/traitement.mjs. null si le calcul est impossible (le serveur passe ce controle).
+function _controleSauvegarde(sessions, routines) {
+  try {
+    if (!window.TatankaDurable || typeof TatankaDurable.empreinte !== "function") return null;
+    var series = 0;
+    sessions.forEach(function(x) { ((x && x.exercises) || []).forEach(function(e) { series += ((e && e.sets) || []).length; }); });
+    return { seances: sessions.length, series: series, empreinte: TatankaDurable.empreinte(JSON.stringify([sessions, routines])) };
+  } catch(e) { return null; }
+}
+// Sauvegarde mise a part par le serveur : la principale du cloud n'a pas bouge. Motif garde pour l'indicateur, efface a la prochaine sauvegarde acceptee.
+var CLE_SAUVEGARDE_ECARTEE = "tt_sauvegarde_ecartee", _envoisIncomplets = 0;
+function _motifEcart() { try { return (currentUser && currentUser.id && localStorage.getItem(nsKey(CLE_SAUVEGARDE_ECARTEE))) || null; } catch(e) { return null; } }
 // Petit indicateur discret (aucune action demandee) : disparait tout seul.
 function _majIndicateurReseau() {
   try {
@@ -459,6 +472,8 @@ function _majIndicateurReseau() {
     var el = document.getElementById("tt-indicateur-reseau");
     var attente = _sauvegardeEnAttente();
     var texte = _horsLigne ? (attente ? "Hors connexion · sauvegarde en attente" : "Hors connexion") : (attente ? "Sauvegarde cloud en attente" : "");
+    var ecart = texte ? null : _motifEcart();
+    if (ecart) texte = ecart === "perte" ? "Le cloud a plus de séances que ce téléphone · DATA → Restaurer" : "Dernière sauvegarde cloud mise à part · l'ancienne est gardée";
     if (!texte) { if (el && el.parentNode) el.parentNode.removeChild(el); return; }
     if (!el) {
       el = document.createElement("div"); el.id = "tt-indicateur-reseau";
@@ -686,9 +701,15 @@ async function autoBackup(sessions, routines, cycle, supps, fatigue) {
     // Le POST direct vers /rest/v1/backups est bloqué par RLS — passage par
     // l'Edge Function training-backup (JWT), seule modification de ce patch.
     var rep = await supabase.functions.invoke('training-backup', {
-      body: { device_id: deviceId, sessions: sessions || [], routines: routines || null, cycle: cycle || null, supps: supps || null, fatigue: fatigue || null }
+      body: { device_id: deviceId, sessions: sessions || [], routines: routines || null, cycle: cycle || null, supps: supps || null, fatigue: fatigue || null, controle: _controleSauvegarde(sessions || [], routines || null) }
     });
     if (rep && !rep.error) {
+      // Ancienne fonction serveur : pas de champ « accepte », donc acceptee comme avant.
+      var ecart = rep.data && rep.data.accepte === false ? String(rep.data.motif || "inconnu") : null;
+      _envoisIncomplets = ecart === "incomplete" ? _envoisIncomplets + 1 : 0;
+      try { if (ecart) localStorage.setItem(nsKey(CLE_SAUVEGARDE_ECARTEE), ecart); else localStorage.removeItem(nsKey(CLE_SAUVEGARDE_ECARTEE)); } catch(e) {}
+      // Arrivee incomplete : la note « en attente » reste, l'envoi est refait tout seul (3 fois au plus). Autres motifs : renvoyer la meme chose ne servirait a rien.
+      if (ecart === "incomplete" && _envoisIncomplets < 3) { _majIndicateurReseau(); return; }
       try { if (localStorage.getItem(nsKey(CLE_SAUVEGARDE_ATTENTE)) === jeton) localStorage.removeItem(nsKey(CLE_SAUVEGARDE_ATTENTE)); } catch(e) {}
     }
     _majIndicateurReseau();
