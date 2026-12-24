@@ -18,7 +18,7 @@ function fnSrc(sig) {
 }
 const COACH_BLOCK = (() => { const a = SRC.indexOf('var _PLAN_RANKS'); if (a < 0) return ''; return SRC.slice(a, SRC.indexOf('window._coach = resolveCoach(null, null);', a)) + 'window._coach = resolveCoach(null, null);\n' + ['async function _loadFlags()', 'function _renderCoachBadge()', 'async function _refreshCoach()'].map(fnSrc).join('\n'); })();
 const GLOBALS = cut('var supabase = null;', 'function initSupabase()') + '\n' + 'var _betaLast = null;\n' + COACH_BLOCK + '\n' +
-  ['function initSupabase()', 'async function _loadProfile(', 'async function _fetchBeta(', 'function _isPremium()', 'function _betaGateApply()', 'function _showAuthScreen()', 'function _hideAuthScreen()', 'async function autoBackup(', 'function _syncFromCloud()', 'function normalizeSessions('].map(fnSrc).join('\n') + '\n' +
+  ['function initSupabase()', 'async function _loadProfile(', 'async function _fetchBeta(', 'function _isPremium()', 'function _betaGateApply()', 'function _showAuthScreen()', 'function _hideAuthScreen()', 'async function autoBackup(', 'function normalizeSessions('].map(fnSrc).join('\n') + '\n' +
   cut('const EXERCISE_NAME_FIXES', 'function save(k, v) {') + fnSrc('function save(k, v) {');
 const COMP_HEAD = cut('function IronTraining() {', 'useEffect(() => { save(KEYS.routines, routines); }, [routines]);', true);
 const STATE_NAMES = [...COMP_HEAD.matchAll(/const \[(\w+), (\w+)\] = useState/g)].map(m => m[1]);

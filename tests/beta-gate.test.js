@@ -37,7 +37,7 @@ t('compte SANS bêta (gratuit) : BLOQUÉ — écran d\'attente affiché, message
 });
 t('compte AVEC bêta active (serveur) : accès normal — attente masquée, connexion masquée, synchro lancée', async () => {
   const app = await boot(mkStore({ tt_device_id: 'dev_test' }), { rpc: rpcServer(true) });
-  assert.strictEqual(app.blocked(), false); assert.strictEqual(app.wait().style.display, 'none'); assert.strictEqual(app.auth_().style.display, 'none'); assert.ok(app.fetches.length >= 1, 'synchro lancée');
+  assert.strictEqual(app.blocked(), false); assert.strictEqual(app.wait().style.display, 'none'); assert.strictEqual(app.auth_().style.display, 'none'); assert.strictEqual(app.fetches.length, 0, 'lot 1 : plus aucune restauration automatique au demarrage');
 });
 t('bêta EXPIRÉE ou RÉVOQUÉE (serveur : inactive) : bloqué, même si la ligne du profil prétend le contraire', async () => {
   const fut = new Date(Date.now() + 9e9).toISOString();

@@ -15,7 +15,7 @@ function loadApp(opts) {
     const attrs = m[1], body = m[2]; if (/\bsrc=/.test(attrs) || !body.trim()) continue;
     let code = body;
     if (/type="text\/babel"/.test(attrs)) {
-      const cut = code.lastIndexOf('ReactDOM.createRoot('); if (cut > 0) code = code.slice(0, cut);             // on ne demarre pas l'appli complete
+      const cut = Math.max(code.lastIndexOf('(function demarrer()'), code.indexOf('(function demarrer()') < 0 ? code.lastIndexOf('ReactDOM.createRoot(') : -1); if (cut > 0) code = code.slice(0, cut);             // on ne demarre pas l'appli complete
       code = babel.transformSync(code, { presets: [[req('@babel/preset-react'), { runtime: 'classic' }]], filename: 'app.jsx' }).code;
     }
     try { dom.getInternalVMContext && require('vm').runInContext(code, dom.getInternalVMContext()); ran++; } catch (e) { errors.push(e.message); }

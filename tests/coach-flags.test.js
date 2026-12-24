@@ -92,7 +92,7 @@ t('V1 INCHANGE : _isPremium + moteur de progression (getProgressionTip) identiqu
   // Depuis la mise a jour de la beta (10/12/2026) : reference = main 24539d5 (coach adaptatif inclus), plus l'ancien main 0bc456c.
   const { execSync } = require('child_process'); const base = execSync('git show 24539d5:index.html', { cwd: __dirname + '/..', maxBuffer: 1e8 }).toString();
   const grab = (src, sig) => { const i = src.indexOf(sig); let d = 0; for (let p = src.indexOf('{', i); p < src.length; p++) { if (src[p] === '{') d++; if (src[p] === '}' && --d === 0) return src.slice(i, p + 1); } };
-  for (const sig of ['function getProgressionTip(', 'function checkStagnation(', 'function normalizeSessions(', 'async function autoBackup(', 'function _syncFromCloud()'])
+  for (const sig of ['function getProgressionTip(', 'function checkStagnation(', 'function normalizeSessions('] /* autoBackup : modifie volontairement par le lot 1 */)
     assert.strictEqual(grab(SRC, sig), grab(base, sig), sig + ' modifie');
   const h = s => crypto.createHash('sha1').update(s).digest('hex');
   // le bloc "Coach" (progression, adaptations de fatigue, onglets) est octet pour octet identique
