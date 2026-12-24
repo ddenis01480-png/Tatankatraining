@@ -109,6 +109,7 @@
     ADAPT_MEME_PLAGE_JOURS: 56,    // stagnation dans la meme plage depuis >= 8 semaines (volume suffisant) : nouvelle plage de repetitions proposee
     ADAPT_FREQUENCE_BASSE: 1.5,    // muscle travaille < 1,5 fois / semaine active, tout dans une seule routine : repartition proposee
     ADAPT_SEANCES_APRES_ACCEPTATION: 2, // apres une proposition acceptee, l'exercice n'est plus evalue avant 2 seances faites avec le nouveau programme
+    ADAPT_SEANCES_APRES_REFUS: 3,       // lot 2 (24/12) : une proposition refusee (ou annulee) peut revenir apres 3 nouvelles seances de l'exercice, si elle est toujours justifiee
     ADAPT_FATIGUE_JOURS: 7,        // le questionnaire de fatigue n'est pris en compte que s'il est complet et rempli dans les 7 derniers jours
     // 0.20.0 : reference individuelle et duree. Les anciens seuils universels ADAPT_VOLUME_BAS / ADAPT_VOLUME_HAUT ne sont plus utilises.
     ADAPT_REF_FENETRES: 26,        // periodes de reference : 26 fenetres de 28 jours, terminees tous les 14 jours (un an au plus)
@@ -1807,8 +1808,15 @@
 
   function decisionsVides() { return { version: 1, decisions: {} }; }
   function lireDecisions(brut) { var o = decisionsVides(); if (brut && typeof brut === "object" && brut.decisions && typeof brut.decisions === "object") Object.keys(brut.decisions).forEach(function (k) { var d = brut.decisions[k]; if (d && (d.statut === "acceptee" || d.statut === "refusee")) o.decisions[k] = d; }); return o; }
-  // Decision de l'utilisateur, gardee comme trace (la fiche recue n'est jamais modifiee). Une proposition refusee ne revient pas
-  // tant que les chiffres sont les memes (l'identifiant contient l'avant et l'apres).
+  // Une decision ne bloque pas la MEME proposition pour toujours : refusee ou annulee, elle peut revenir apres 3 nouvelles seances ;
+  // acceptee, apres les 2 seances d'essai. Elle ne revient que si les seances la justifient encore (regles inchangees).
+  function decisionEncoreValable(d, seancesBrutes, exercices, fnNom) {
+    if (!d) return false;
+    var refus = d.statut === "refusee", iso = refus && d.annuleeLe ? d.annuleeLe : d.le;
+    return exercices.some(function (x) { return seancesApres(seancesBrutes, x, fnNom, iso) < (refus ? REGLES.ADAPT_SEANCES_APRES_REFUS : REGLES.ADAPT_SEANCES_APRES_ACCEPTATION); });
+  }
+  // Decision de l'utilisateur, gardee comme trace (la fiche recue n'est jamais modifiee). Si la meme proposition est decidee une
+  // nouvelle fois, l'ancienne decision est gardee dans « precedentes ».
   function enregistrerDecision(brut, proposition, statut, le) {
     if (statut !== "acceptee" && statut !== "refusee") throw new Error("decision invalide : " + statut);
     if (!proposition || !proposition.id) throw new Error("proposition sans identifiant");
@@ -1816,6 +1824,8 @@
     Object.keys(o.decisions).forEach(function (k) { out.decisions[k] = o.decisions[k]; });
     out.decisions[proposition.id] = { statut: statut, le: le || null, type: proposition.type, exercice: proposition.cible ? proposition.cible.exercice : null,
       muscle: proposition.muscle || null, avant: proposition.avant, apres: proposition.apres };
+    var anc = o.decisions[proposition.id];
+    if (anc) { var a0 = {}; Object.keys(anc).forEach(function (k) { if (k !== "precedentes") a0[k] = anc[k]; }); out.decisions[proposition.id].precedentes = (Array.isArray(anc.precedentes) ? anc.precedentes : []).concat([a0]); }
     if (proposition.v4) { var dv = out.decisions[proposition.id]; dv.v4 = true; dv.titre = proposition.titre || null; dv.raison = proposition.raison || null; dv.fourchette = proposition.cible ? proposition.cible.fourchette : null; }
     return out;
   }
@@ -1909,7 +1919,7 @@
     var ajouter = function (p) {
       var touchees = [p.cible.exercice].concat(p.apres && p.apres.echange ? [p.apres.echange.exercice] : []).concat(p.apres && p.apres.depuis ? [p.apres.depuis.exercice] : []);
       if (touchees.some(function (x) { return cibles[x] || enEssai[x]; })) return false;
-      if (decisions[p.id]) return false; // deja acceptee ou refusee avec les memes chiffres
+      if (decisionEncoreValable(decisions[p.id], brutes, touchees, fnNom)) return false; // refus recent ou essai en cours, memes chiffres
       // V4 : la prolongation temporaire remplace une hausse de charge impossible ; sa duree est affichee, elle ne la bloque pas.
       if (!verifierDuree(p) && p.type !== "fourchette_temporaire") return false;
       p.statut = "proposee"; touchees.forEach(function (x) { cibles[x] = true; }); props.push(p); if (p.muscle) musclesTraites[p.muscle] = true; return true;
