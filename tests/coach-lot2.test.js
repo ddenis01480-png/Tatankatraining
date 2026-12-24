@@ -50,4 +50,16 @@ t('2. exercice hors programme, autre fourchette ou V4 inactive : affichage incha
   const x = ecran(recaler([S8(100, [10, 10, 10]), S8(100, [9, 9, 8]), S8(100, [7, 7, 6])]), null, R8()), d = { type: 3, title: 'T', actions: [] };
   assert.strictEqual(app.voixV4(x.E, x.res, 'Inconnu', '8-12'), null); assert.strictEqual(app.voixV4(x.E, x.res, EX, '15-20'), null); assert.strictEqual(app.voixV4(x.E, null, EX, '8-12'), null); assert.strictEqual(app.diagnosticVoixV4(d, null), d); });
 
+// ── 3. Reduction ──
+t('3. baisse acceptee : aucune nouvelle baisse avant 3 seances a la nouvelle charge, puis possible si la baisse continue', () => {
+  const s = [S(-3, 95, [10, 10, 10], 0, '8-12'), S(0, 100, [10, 10, 10], 0, '8-12'), S(3, 100, [9, 9, 8], 0, '8-12'), S(6, 100, [8, 8, 8], [0, 0, 0], '8-12')]; s.push(S(-6, 90, [12, 12, 12], 0, '8-12'));
+  const r8 = R({ repsTarget: '8-12' }), p = P(s, r8, null, 7).propositions[0]; assert.strictEqual(p.titre, 'Baisser de 100 à 95 kg'); const d = CE.enregistrerDecision(null, p, 'acceptee', matin(7)), rt = CE.appliquerProposition(r8, p, { le: matin(7) }).routines;
+  s.push(S(9, 95, [8, 7, 7], [0, 0, 0], '8-12')); assert.deepStrictEqual(titres(P(s, rt, d, 10)), []); s.push(S(12, 95, [7, 6, 6], [0, 0, 0], '8-12')); const x = P(s, rt, d, 13); assert.deepStrictEqual(titres(x), []);
+  assert.strictEqual(x.exercices[0].etat, 'regression', 'le cas serait bien une 2e baisse'); assert.ok(/déjà baissée/.test(x.v4.exercices[0].conseil)); s.push(S(15, 95, [5, 5, 5], [0, 0, 0], '8-12')); assert.deepStrictEqual(titres(P(s, rt, d, 16)), ['Baisser de 95 à 90 kg']); });
+t('3. series differentes selon le jour : la serie est retiree la ou il y en a le plus, l autre jour ne change pas', () => {
+  const s = [S(0, 100, [10, 10, 10], 0, '8-12'), S(3, 100, [9, 9, 8], 0, '8-12'), S(6, 100, [7, 7, 6], [0, 0, 0], '8-12')], fat = { sleep: 3, appetite: 3, motivation: 3, techDegrades: 3, heavyFeel: 3, _repondu: {} }; ['sleep', 'appetite', 'motivation', 'techDegrades', 'heavyFeel'].forEach(k => { fat._repondu[k] = D(6); });
+  const ex = n => ({ name: EX, sets: n, repsTarget: '8-12', rest: 90 });
+  for (const [a, b, ra, rb] of [[2, 4, 2, 3], [4, 3, 3, 3], [4, 4, 3, 3]]) { const rt = [{ id: 1, name: 'A', exercises: [ex(a)] }, { id: 2, name: 'B', exercises: [ex(b)] }], r = CE.propositionsAdaptation({ sessions: s, routines: rt, fatigue: fat }, { v4: true, maintenant: D(7) }), p = r.propositions[0];
+    assert.strictEqual(p && p.type, 'series', JSON.stringify(titres(r))); const out = CE.appliquerProposition(rt, p, { le: matin(7) }); assert.ok(out.ok); assert.deepStrictEqual(out.routines.map(x => x.exercises[0].sets), [ra, rb]); } });
+
 console.log('\n' + ok + '/' + (ok + ko) + ' tests passes'); process.exit(ko ? 1 : 0);

@@ -3527,7 +3527,7 @@ function voixV4(CE, res, exName, repsTarget) {
 // Diagnostic affiche (fin de seance, Progression) reecrit avec la voix de la V4 : le constat reste, le conseil vient de la V4.
 function diagnosticVoixV4(d, vx) {
   if (!d || !vx || !(d.type >= 1 || /HAUT DE FOURCHETTE/.test(d.title))) return d;
-  const p = vx.prop, essai = vx.diag.enEssai, texte = p ? p.raison : vx.diag.conseil, baisse = d.type === 3 && !essai && (vx.diag.signaux || []).indexOf("pas_de_baisse") < 0;
+  const p = vx.prop, essai = vx.diag.enEssai, texte = p ? p.raison : vx.diag.conseil, baisse = d.type === 3 && !essai && !(vx.diag.signaux || []).some(x => x === "pas_de_baisse" || x === "baisse_recente");
   const actions = [p ? "Proposition du coach : " + p.titre + " (à accepter ou refuser sur l'accueil)" : essai ? "Continue avec le programme actuel : essai de 2 séances en cours" : vx.diag.conseil];
   if (baisse) return { ...d, urgency: "À REGARDER", title: "BAISSE SUR 3 SÉANCES", msg: texte, actions: actions };
   return { ...d, type: 0, color: "#00C853", icon: "i", urgency: "COACH V4", title: essai ? "ESSAI EN COURS" : vx.diag.phase === "haut_atteint" ? "HAUT DE FOURCHETTE ATTEINT" : "CONSEIL DU COACH", msg: texte, actions: actions };

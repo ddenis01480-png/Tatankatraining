@@ -109,6 +109,7 @@
     ADAPT_MEME_PLAGE_JOURS: 56,    // stagnation dans la meme plage depuis >= 8 semaines (volume suffisant) : nouvelle plage de repetitions proposee
     ADAPT_FREQUENCE_BASSE: 1.5,    // muscle travaille < 1,5 fois / semaine active, tout dans une seule routine : repartition proposee
     ADAPT_SEANCES_APRES_ACCEPTATION: 2, // apres une proposition acceptee, l'exercice n'est plus evalue avant 2 seances faites avec le nouveau programme
+    ADAPT_SEANCES_APRES_BAISSE: 3,      // lot 2 : apres une baisse de charge acceptee, une nouvelle baisse se juge sur 3 seances faites depuis (jamais avec les seances d'avant)
     ADAPT_SEANCES_APRES_REFUS: 3,       // lot 2 (24/12) : une proposition refusee (ou annulee) peut revenir apres 3 nouvelles seances de l'exercice, si elle est toujours justifiee
     ADAPT_FATIGUE_JOURS: 7,        // le questionnaire de fatigue n'est pris en compte que s'il est complet et rempli dans les 7 derniers jours
     // 0.20.0 : reference individuelle et duree. Les anciens seuils universels ADAPT_VOLUME_BAS / ADAPT_VOLUME_HAUT ne sont plus utilises.
@@ -1926,6 +1927,12 @@
       p.statut = "proposee"; touchees.forEach(function (x) { cibles[x] = true; }); props.push(p); if (p.muscle) musclesTraites[p.muscle] = true; return true;
     };
     var occ = function (g, filtre) { return g.occurrences.filter(filtre || function () { return true; }).map(function (o) { return { routineId: o.routineId, routineNom: o.routineNom, index: o.index, nom: o.nom }; }); };
+    // Lot 2 : une serie n'est retiree que la ou l'exercice en a le plus (3 series un jour, 2 l'autre : seul le jour a 3 passe a 2).
+    var seriesMax = function (g) { return g.occurrences.reduce(function (a, o) { return Math.max(a, o.series); }, 0); };
+    var occSeriesMax = function (g) { var m = seriesMax(g); return occ(g, function (o) { return o.series === m; }); };
+    // Lot 2 : baisse de charge deja acceptee, moins de 3 seances faites depuis -> aucune nouvelle baisse.
+    var baisseRecente = function (nom) { return Object.keys(decisions).some(function (k) { var d = decisions[k];
+      return d.statut === "acceptee" && d.exercice === nom && d.avant && d.apres && d.apres.charge > 0 && d.apres.charge < d.avant.charge && seancesApres(brutes, nom, fnNom, d.le) < REGLES.ADAPT_SEANCES_APRES_BAISSE; }); };
     var hists = {}; var histDe = function (n) { return hists[n] = hists[n] || historiqueExercice(seances, n); };
     var stagnants = [], diagsV4 = [];
     var exRoutineDe = function (g) { var o = g.occurrences[0], r = routines.filter(function (x) { return x && String(x.id) === String(o.routineId); })[0]; return r && Array.isArray(r.exercises) ? r.exercises[o.index] : null; };
@@ -1964,14 +1971,18 @@
       var a4 = options.v4 ? analyseExerciceV4(histDe(g.nom), g.fourchette, exRoutineDe(g), aujourdhui) : null;
       if (a4) { a4.diagnostic.exercice = g.nom; a4.diagnostic.enEssai = e.enEssai; a4.diagnostic.bilan = bilanV4De(g); diagsV4.push(a4.diagnostic); }
       if (e.enEssai || !c.principal) return;
-      var seriesAvant = g.occurrences[0].series, fT = texteFourchette(g.fourchette);
+      var seriesAvant = seriesMax(g), fT = texteFourchette(g.fourchette);
       var cible = { exercice: g.nom, fourchette: fT, occurrences: occ(g) };
       var base = function (type, avant, apres, titre, raison, mesures, confiance) {
-        return { id: idProposition(type, g.nom, g.fourchette, avant, apres), type: type, muscle: c.principal, cible: cible, avant: avant, apres: apres, titre: titre, raison: raison, mesures: mesures, confiance: confiance };
+        return { id: idProposition(type, g.nom, g.fourchette, avant, apres), type: type, muscle: c.principal, cible: type === "series" ? { exercice: g.nom, fourchette: fT, occurrences: occSeriesMax(g) } : cible, avant: avant, apres: apres, titre: titre, raison: raison, mesures: mesures, confiance: confiance };
       };
       var d = e.derniere, ch = d ? d.chargeMax : 0;
       // V4 : priorite au retour apres une hausse ratee (puis baisse, puis hausse).
       if (a4 && a4.decision && (a4.decision.type === "retour" || a4.decision.apresEchec)) { proposerV4(g, c.principal, cible, a4); return; }
+      if (e.etat === "regression" && baisseRecente(g.nom)) {
+        if (a4) { a4.diagnostic.signaux.push("baisse_recente"); a4.diagnostic.conseil = "Charge déjà baissée il y a peu : garde " + chiffre(ch) + " kg, une nouvelle baisse se juge sur " + REGLES.ADAPT_SEANCES_APRES_BAISSE + " séances à cette charge."; }
+        return;
+      }
       if (e.etat === "regression") {
         var dg = e.diagnostic, unite = dg.mode === "force" ? "force estimée" : "volume de travail";
         var debut = round1(dg.mesure.derniere + (dg.perte || 0)), pct = debut > 0 ? round1((dg.perte || 0) / debut * 100) : null;
@@ -2068,10 +2079,10 @@
       for (var k = 0; k < parProd.length; k++) if (propRemplacer(parProd[k], mu, constat, mes)) return;
       // c) Reduire (excessif) : une serie de moins sur l'exercice le plus charge du muscle.
       if (v.etat === "excessif") {
-        var red = gs.filter(function (g) { return g.occurrences[0].series > REGLES.ADAPT_SERIES_MIN; }).sort(function (a, b) { return b.occurrences[0].series - a.occurrences[0].series; })[0];
-        if (red) { var sa = red.occurrences[0].series;
+        var red = gs.filter(function (g) { return seriesMax(g) > REGLES.ADAPT_SERIES_MIN; }).sort(function (a, b) { return seriesMax(b) - seriesMax(a); })[0];
+        if (red) { var sa = seriesMax(red);
           if (ajouter({ id: idProposition("series", red.nom, red.fourchette, { series: sa }, { series: sa - 1 }), type: "series", muscle: mu,
-            cible: { exercice: red.nom, fourchette: texteFourchette(red.fourchette), occurrences: occ(red) }, avant: { series: sa }, apres: { series: sa - 1 },
+            cible: { exercice: red.nom, fourchette: texteFourchette(red.fourchette), occurrences: occSeriesMax(red) }, avant: { series: sa }, apres: { series: sa - 1 },
             titre: red.nom + " : " + (sa - 1) + " séries au lieu de " + sa, raison: constat + noteFatigue, mesures: mes, confiance: m.confiance || "moyenne" })) return; }
       }
       // d) Insuffisant : echanger une serie dans la MEME seance, prise a un muscle qui progresse au-dessus de sa propre reference.
