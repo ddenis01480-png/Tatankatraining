@@ -1254,7 +1254,8 @@
     var charge = valides[0].charge, nb = reps.length;
     // 0.11.0 : charge conventionnelle (ex. 1 = poids du corps) : jamais d'increment en kg calcule a partir de cette valeur.
     var conv = marquerConventionnelles(valides, options.exercice).every(function (s) { return !!s.conventionnelle; });
-    if (maxR <= 15) { // perimetre V1 du diagnostic dans le conseil (fourchette haute <= 15)
+    // options.sansDiagnostic (coach V4) : la baisse et la consolidation sont dites par la V4 ; ici, seulement la regle +1 repetition.
+    if (maxR <= 15 && !options.sansDiagnostic) { // perimetre V1 du diagnostic dans le conseil (fourchette haute <= 15)
       var diag = (hist.length >= 2) ? diagnostiquer(hist, f) : null;
       if (diag && diag.code === "regression") return avec({ action: "reduire_charge", pctMin: 5, pctMax: 10, rirMin: 4, diagnostic: diag.code });
       if (diag && diag.code === "progression_trop_rapide") return avec({ action: "consolider", charge: charge, diagnostic: diag.code });

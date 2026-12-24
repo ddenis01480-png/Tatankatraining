@@ -1021,7 +1021,13 @@ function getProgressionTip(lastSets, sessions, exName, repsTarget, seriesPrevues
   if (CE && typeof _coachV4Actif === "function" && _coachV4Actif()) {
     const o = { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, exercice: exName, chargeAcceptee: chargeAcceptee };
     if (Array.isArray(lastSets) && lastSets.length && !coachReferenceSeance(sessions, exName, repsTarget || "8-12").sets.length) o.dernieresSeries = lastSets;
-    return coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), o), { v4: true });
+    const c = CE.conseilProgression(coachHistorique(CE, sessions, exName), o);
+    // Baisse ou « consolide » : c'est la V4 qui parle. Le conseil +1 repetition reste, et v4Remplace dit quoi afficher (voir la carte d'exercice).
+    if (c && (c.action === "reduire_charge" || c.action === "consolider")) {
+      const tip = coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), { ...o, sansDiagnostic: true }), { v4: true });
+      return tip ? { ...tip, v4Remplace: c.action, ancien: coachConseilAffichage(c) } : coachConseilAffichage(c);
+    }
+    return coachConseilAffichage(c, { v4: true });
   }
   if (CE) return coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, exercice: exName, chargeAcceptee: chargeAcceptee }));
   if (!lastSets || lastSets.length === 0) return null;
@@ -2194,6 +2200,8 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
     const hist = sessions.filter(s => s.exercises && s.exercises.some(e => e.name === exName))
       .map(s => { const ex = s.exercises.find(e => e.name === exName); return { date: s.date, sets: (ex && ex.sets) || [] }; });
     if (hist.length < 2) return;
+    // Lot 2 : exercice suivi par la V4 -> pas d'alerte en pleine seance ; une vraie baisse est signalee en fin de seance et sur l'accueil.
+    if (typeof _coachV4Actif === "function" && _coachV4Actif() && voixV4(coachEngine(), propsCoachSeance, exName, rt)) return;
     // Coach V2 : diagnostic du moteur (historique trie) et UNE definition de la progression (plus de calcul de force non arrondi a part).
     const CE = coachEngine();
     if (CE) {
@@ -2431,7 +2439,11 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
     setTimerOn(false);
 
     // Alertes de fin de seance d'abord (s'il y en a), puis TOUJOURS l'analyse post-seance (affichee quand les alertes sont fermees).
-    if (alerts.length > 0) setStagAlert({ ...alerts[0], allAlerts: alerts, alertIndex: 0 });
+    // Lot 2 : exercices suivis par la V4 -> seule une vraie baisse (hors essai) reste une alerte, avec le conseil de la V4.
+    const resFin = finV2 && typeof _coachV4Actif === "function" && _coachV4Actif() ? calculPropositionsCoach(CEfin, updated, routines, fatigue, load(KEYS.coachDecisions), true) : null;
+    const alertesFin = resFin ? alerts.map(a => { const e = validExs.find(x => x.name === a.exName), vx = voixV4(CEfin, resFin, a.exName, e && e.repsTarget); return vx ? diagnosticVoixV4(a, vx) : a; }).filter(a => a.urgency !== "COACH V4") : alerts;
+    if (resFin) Object.keys(finV2.details).forEach(n => { const e = validExs.find(x => x.name === n); if (voixV4(CEfin, resFin, n, e && e.repsTarget)) finV2.details[n] = String(finV2.details[n] || "").replace(/ · haut de fourchette : .*$/, " · haut de fourchette"); });
+    if (alertesFin.length > 0) setStagAlert({ ...alertesFin[0], allAlerts: alertesFin, alertIndex: 0 });
     setPostSeanceModal({
       routineName: currentSets.routineName,
       tonnage: Math.round(tonnageSession),
@@ -2962,6 +2974,11 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
                 const cv = conseilV4Seance(coachEngine(), propsCoachSeance, ex.name, ex.repsTarget);
                 tip = choix ? null : cv ? { ...tip, msg: "✓ " + cv } : tip;
               }
+              if (tip && tip.v4Remplace) {
+                const vx = voixV4(coachEngine(), propsCoachSeance, ex.name, ex.repsTarget);
+                if (!vx) tip = tip.ancien; // exercice que la V4 ne suit pas : conseil habituel
+                else if (tip.v4Remplace === "reduire_charge" && !vx.diag.enEssai) tip = { color: "#FFC107", icon: "!", msg: vx.diag.conseil };
+              }
               if (!tip && !choix) return null;
               return (<>
                 {choix && <div style={{ fontSize: 11, color: choix.ok ? "#4CAF50" : "#FFC107", fontWeight: 700, marginBottom: 6, lineHeight: 1.4 }}>{choix.ok ? "✓ " : "! "}{choix.texte}</div>}
@@ -3085,6 +3102,9 @@ function ProgressTab({ sessions: sessionsBrutes }) {
   const history = v2 ? v2.history : selectedEx ? getHistory(selectedEx) : [];
   const selectedExRt = selectedEx ? (sessions.flatMap(s => s.exercises || []).find(e => e.name === selectedEx) || {}).repsTarget : null;
   const selectedExMax = selectedExRt ? parseInt((selectedExRt.split("-")[1] || selectedExRt.split("-")[0])) : 12;
+  // Lot 2 : meme conseil que l'accueil et la seance quand la V4 suit cet exercice.
+  const resV4 = React.useMemo(() => CE && _coachV4Actif() ? calculPropositionsCoach(CE, sessionsBrutes, load(KEYS.routines) || [], load(KEYS.fatigue), load(KEYS.coachDecisions), true) : null, [CE, sessionsBrutes]);
+  if (v2) v2.diag = diagnosticVoixV4(v2.diag, voixV4(CE, resV4, selectedEx, v2.fourchette && v2.fourchette.texte));
   const diag = v2 ? v2.diag : (history.length >= 2 && selectedExMax <= 15) ? analyzeEx(history) : null;
   const chartData = v2 ? v2.chartData : history.map(s => ({ date: fmtDate(s.date), rm: s.sets.length ? Math.max(...s.sets.map(st => e1RM(st.weight, st.reps))) : 0, charge: s.sets.length ? Math.max(...s.sets.map(st => st.weight)) : 0, tonnage: s.sets.reduce((a, st) => a + st.weight * st.reps, 0) }));
   const lectures = v2 && v2.synthese ? [["DERNIÈRE SÉANCE", coachLectureDerniere(v2.synthese.derniere)], ["SUR LES " + (v2.synthese.periode ? v2.synthese.periode.seances : 0) + " DERNIÈRES SÉANCES COMPARABLES", coachLecturePeriode(v2.synthese.periode, v2.synthese.rupture)]].filter(x => x[1]) : [];
@@ -3495,6 +3515,22 @@ function conseilV4Seance(CE, res, exName, repsTarget) {
   const nom = cleExercice(exName), f = CE.lireFourchette(repsTarget || "8-12");
   const d = res.v4.exercices.find(x => x && x.exercice === nom && x.phase === "haut_atteint" && (() => { const g = CE.lireFourchette(x.fourchette || ""); return g.min === f.min && g.max === f.max; })());
   return d && d.conseil ? d.conseil : null;
+}
+// UNE SEULE VOIX (lot 2) : quand la V4 suit un exercice (meme fourchette que le programme), c'est elle qui donne le conseil partout.
+// Renvoie { diag, prop } ou null (exercice hors programme, autre fourchette, V4 inactive) : dans ce cas, rien ne change.
+function voixV4(CE, res, exName, repsTarget) {
+  if (!CE || !res || !res.v4 || !Array.isArray(res.v4.exercices)) return null;
+  const nom = cleExercice(exName), f = CE.lireFourchette(repsTarget || "8-12"), meme = t => { const g = CE.lireFourchette(t || ""); return g.min === f.min && g.max === f.max; };
+  const diag = res.v4.exercices.find(x => x && x.exercice === nom && x.lecture && x.conseil && meme(x.fourchette)); if (!diag) return null;
+  return { diag: diag, prop: (res.propositions || []).find(p => p && p.cible && p.cible.exercice === nom && meme(p.cible.fourchette)) || null };
+}
+// Diagnostic affiche (fin de seance, Progression) reecrit avec la voix de la V4 : le constat reste, le conseil vient de la V4.
+function diagnosticVoixV4(d, vx) {
+  if (!d || !vx || !(d.type >= 1 || /HAUT DE FOURCHETTE/.test(d.title))) return d;
+  const p = vx.prop, essai = vx.diag.enEssai, texte = p ? p.raison : vx.diag.conseil, baisse = d.type === 3 && !essai && (vx.diag.signaux || []).indexOf("pas_de_baisse") < 0;
+  const actions = [p ? "Proposition du coach : " + p.titre + " (à accepter ou refuser sur l'accueil)" : essai ? "Continue avec le programme actuel : essai de 2 séances en cours" : vx.diag.conseil];
+  if (baisse) return { ...d, urgency: "À REGARDER", title: "BAISSE SUR 3 SÉANCES", msg: texte, actions: actions };
+  return { ...d, type: 0, color: "#00C853", icon: "i", urgency: "COACH V4", title: essai ? "ESSAI EN COURS" : vx.diag.phase === "haut_atteint" ? "HAUT DE FOURCHETTE ATTEINT" : "CONSEIL DU COACH", msg: texte, actions: actions };
 }
 // SEANCE : apres « Accepter » dans la carte, l'exercice de la seance en cours reprend le programme mis a jour, comme au demarrage
 // d'une seance : fourchette, charge acceptee et reps visees. Seules les series PAS ENCORE VALIDEES changent ; les series validees restent.
