@@ -62,4 +62,34 @@ t('3. series differentes selon le jour : la serie est retiree la ou il y en a le
   for (const [a, b, ra, rb] of [[2, 4, 2, 3], [4, 3, 3, 3], [4, 4, 3, 3]]) { const rt = [{ id: 1, name: 'A', exercises: [ex(a)] }, { id: 2, name: 'B', exercises: [ex(b)] }], r = CE.propositionsAdaptation({ sessions: s, routines: rt, fatigue: fat }, { v4: true, maintenant: D(7) }), p = r.propositions[0];
     assert.strictEqual(p && p.type, 'series', JSON.stringify(titres(r))); const out = CE.appliquerProposition(rt, p, { le: matin(7) }); assert.ok(out.ok); assert.deepStrictEqual(out.routines.map(x => x.exercises[0].sets), [ra, rb]); } });
 
+// ── 5. Annulation (vraies fonctions d'index.html) ──
+const mem = {}, decl = ['function decisionCoach(', 'function annulerDecisionCoach('].map(fnSrc).join('\n'); app._canWriteUserData = () => true; app.__mem = mem;
+const charge0 = app.load; vm.runInContext('load = k => __mem[k] === undefined ? null : JSON.parse(__mem[k]); var _ecrireVerifie = (k, v) => { if (__mem.plein) return false; __mem[k] = JSON.stringify(v); return true; };\n' + decl, app);
+const Kr = 'it3_routines', lireM = k => JSON.parse(mem[k]);
+const poser = (rt, o) => { Object.keys(mem).forEach(k => delete mem[k]); mem[Kr] = JSON.stringify(rt); const p = Object.assign({ id: 'p1', v4: true, titre: 'T', type: 'charge', cible: { exercice: EX, fourchette: '10-15', occurrences: rt.flatMap(r => r.exercises.map((e, i) => ({ routineId: r.id, index: i, n: e.name }))).filter(x => x.n === EX) }, avant: { charge: 40 }, apres: { charge: 45 } }, o); const a = app.decisionCoach(app.coachEngine(), p, 'acceptee', rt, matin(10)); assert.ok(a.ok, a.texte); };
+const annuler = () => app.annulerDecisionCoach(app.coachEngine(), 'p1', matin(20));
+const deux = () => [{ id: 1, name: 'A', exercises: [{ name: 'Autre', sets: 3, repsTarget: '8-12' }, { name: EX, sets: 3, repsTarget: '10-15', rest: 90 }] }, { id: 2, name: 'B', exercises: [{ name: EX, sets: 2, repsTarget: '10-15', rest: 60 }] }];
+t('5. annuler sans autre changement : programme strictement identique a avant', () => { for (const o of [{}, { type: 'fourchette_temporaire', apres: { fourchette: '10-20', charge: 40, chargeSuivante: 45, origine: '10-15' } }, { type: 'fourchette_temporaire', apres: { fourchette: '10-20', charge: 35, chargeSuivante: 40, origine: '10-15' } }]) { poser(deux(), o); assert.notDeepStrictEqual(lireM(Kr), deux()); assert.ok(annuler().ok); assert.deepStrictEqual(lireM(Kr), deux()); assert.strictEqual(lireM('it3_coach_decisions').decisions.p1.annulee, true); } });
+t('5. modifications manuelles gardees (series, repos, fourchette, nouvel exercice) et exercice deplace retrouve', () => { poser(deux()); const m = lireM(Kr); const [e] = m[0].exercises.splice(1, 1); e.sets = 5; e.rest = 120; e.repsTarget = '8-12'; m[1].exercises.unshift(e, { name: 'Ajout', sets: 1 }); mem[Kr] = JSON.stringify(m);
+  assert.ok(annuler().ok); const x = lireM(Kr); assert.strictEqual(x[0].exercises.length, 1); assert.deepStrictEqual(x[1].exercises.map(y => [y.name, y.sets, y.repsTarget, y.chargeCible]), [[EX, 5, '8-12', undefined], ['Ajout', 1, undefined, undefined], [EX, 2, '10-15', undefined]]); });
+t('5. valeur du coach deja changee a la main : elle est gardee ; telephone plein : rien ne change', () => { poser(deux()); const m = lireM(Kr); m[0].exercises[1].chargeCible = 42.5; m[1].exercises[0].chargeCible = 42.5; mem[Kr] = JSON.stringify(m); const r1 = annuler(); assert.ok(r1.ok && /toi-même/.test(r1.texte)); assert.deepStrictEqual(lireM(Kr), m);
+  poser(deux()); const avant = Object.assign({}, mem); mem.plein = 1; assert.strictEqual(annuler().ok, false); delete mem.plein; assert.deepStrictEqual(Object.assign({}, mem), avant); });
+
+// ── 4. Reprise d'une ancienne seance (vraie fonction) ──
+const reprendre = (seance, routines) => { const c = { String, parseInt, isNaN, routines, estActivation: e => !!e.activation, setShowHistory() {}, setCurrentSets: v => { c.out = v; } }; vm.createContext(c); vm.runInContext(fnSrc('  function replaySession(') + '; ', c); const gel = JSON.stringify(seance); c.replaySession(seance); assert.strictEqual(JSON.stringify(seance), gel, 'seance d origine intacte'); return c.out; };
+t('4. reprise : fourchette et repos de la seance d origine ; sinon du programme actuel ; jamais du programme fixe', () => {
+  const s = { routineId: 1, routineName: 'X', exercises: [{ name: 'Élévations latérales haltères', repsTarget: '20-30', rest: 75, sets: [{ weight: 8, reps: 25 }] }, { name: 'Développé militaire haltères', sets: [{ weight: 20, reps: 8 }] }, { name: 'Inconnu', sets: [] }] };
+  const x = reprendre(s, [{ id: 2, exercises: [{ name: 'Développé militaire haltères', repsTarget: '5-6', rest: 200 }] }, { id: 1, exercises: [{ name: 'Développé militaire haltères', repsTarget: '6-8', rest: 150, note: 'n' }] }]).exercises;
+  assert.deepStrictEqual(x.map(e => [e.repsTarget, e.rest]), [['20-30', 75], ['6-8', 150], ['8-12', 90]]); assert.strictEqual(x[0].sets[0].weight, 8); assert.strictEqual(x[1].note, 'n'); });
+
+// ── Copie reelle ──
+if (process.env.REF_FILE) t('COPIE REELLE : reprises fideles, donnees jamais modifiees, aucune contradiction restante', () => {
+  const v = JSON.parse(fs.readFileSync(process.env.REF_FILE, 'utf8'))[0], gel = JSON.stringify(v); let nb = 0, contradictions = 0, avantLot = 0;
+  v.sessions.forEach(s => { reprendre(s, v.routines).exercises.forEach((e, i) => { const o = s.exercises[i]; if (o.repsTarget) assert.strictEqual(e.repsTarget, o.repsTarget); if (o.rest) assert.strictEqual(e.rest, o.rest); nb++; }); });
+  const E = app.coachEngine(); app.load = () => null; vm.runInContext('load = () => null', app);
+  [...new Set(v.sessions.map(s => s.date))].slice(-60).forEach(dt => { const ss = v.sessions.filter(s => s.date <= dt), res = E.propositionsAdaptation({ sessions: ss, routines: v.routines }, { v4: true, maintenant: dt, normaliserNom: app.cleExercice });
+    v.routines.flatMap(r => r.exercises).forEach(e => { const vx = app.voixV4(E, res, e.name, e.repsTarget); if (!vx) return; const h = E.historiqueExercice(E.normaliserSeances(ss, { normaliserNom: app.cleExercice }), app.cleExercice(e.name)), al = E.analyseExercice(h, { fourchette: E.lireFourchette(e.repsTarget) }).alerte; if (!al) return;
+      const type = { regression: 3, plafond: 2, progression_trop_rapide: 1 }[al.code]; if (!type) return; avantLot++; const d = app.diagnosticVoixV4({ type, title: 'T', actions: ['Reduis', 'Monte la charge'] }, vx); if (/Reduis|Monte la charge/.test(JSON.stringify(d))) contradictions++; }); });
+  assert.strictEqual(contradictions, 0); assert.strictEqual(JSON.stringify(v), gel); console.log('     (' + v.sessions.length + ' seances, ' + nb + ' exercices repris, ' + avantLot + ' anciennes alertes, 0 contradiction)'); });
+
 console.log('\n' + ok + '/' + (ok + ko) + ' tests passes'); process.exit(ko ? 1 : 0);
