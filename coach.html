@@ -3498,7 +3498,7 @@ function decisionCoach(CE, p, statut, routinesAffichees, le) {
 // duree constants). La V4 garde les charges. En cas de souci, le resultat V4 est rendu tel quel.
 function avecCoachGlobal(CE, res, donnees) {
   const ARB = typeof window !== "undefined" ? window.TatankaArbitre : null;
-  if (!ARB || !res || _coachOptions().sansDeplacements) return res;
+  if (!ARB || !res || !_coachOptions().coachGlobal) return res;
   try {
     const g = ARB.arbitrer(CE, donnees, Object.assign({ normaliserNom: cleExercice, base: res, maintenant: res.aujourdhui }, optionsMuscles(CE)));
     const remplacees = (g.proposition && g.proposition.remplaceCharge) || [];

@@ -106,7 +106,7 @@ t('annuler un transfert a moitie modifie a la main : rien n est touche (le volum
 
 // Branchement dans l'appli (vrai code)
 const fnSrc = sig => { const i = SRC.indexOf(sig); assert.ok(i >= 0, sig); let d = 0; for (let p = SRC.indexOf('{', SRC.indexOf(')', i)); p < SRC.length; p++) { if (SRC[p] === '{') d++; if (SRC[p] === '}' && --d === 0) return SRC.slice(i, p + 1); } };
-const appli = arb => { const c = { console: { warn() {} }, cleExercice: n => String(n).trim(), _coachOptions: () => ({}), optionsMuscles: () => ({}) }; c.window = c; c.TatankaArbitre = arb; vm.createContext(c); vm.runInContext(['function avecCoachGlobal(', 'function calculPropositionsCoach('].map(fnSrc).join('\n'), c); return c; };
+const appli = arb => { const c = { console: { warn() {} }, cleExercice: n => String(n).trim(), _coachOptions: () => require('../outils/env-appli.js').COACH, optionsMuscles: () => ({}) }; c.window = c; c.TatankaArbitre = arb; vm.createContext(c); vm.runInContext(['function avecCoachGlobal(', 'function calculPropositionsCoach('].map(fnSrc).join('\n'), c); return c; };
 t('appli : V4 eteinte ou arbitre absent = resultat du moteur inchange ; arbitre allume = une seule voix sur le programme', () => {
   const s = histoire({ regles: { 'Rowing barre': bloque(24) } }), a = appli(ARB), sans = appli(undefined);
   assert.strictEqual(a.calculPropositionsCoach(CE, s, PROG(), null, null, false).global, undefined); assert.strictEqual(sans.calculPropositionsCoach(CE, s, PROG(), null, null, true).global, undefined);
@@ -114,5 +114,11 @@ t('appli : V4 eteinte ou arbitre absent = resultat du moteur inchange ; arbitre 
   assert.ok(appli({ arbitrer() { throw new Error('x'); } }).calculPropositionsCoach(CE, s, PROG(), null, null, true).v4, 'panne de l arbitre : le coach V4 continue'); });
 t('fichier charge par l appli et garde hors connexion', () => { assert.ok(SRC.includes('<script src="/coach-arbitre.js"></script>')); assert.ok(/"\/coach-arbitre\.js"/.test(fs.readFileSync(__dirname + '/../sw.js', 'utf8'))); assert.ok(!/localStorage|fetch\(|supabase/.test(fs.readFileSync(__dirname + '/../coach-arbitre.js', 'utf8'))); });
 
+t('VRAIE CONFIGURATION : le coach global est bien allume dans index.html (production et Previews), eteint sur l\'ancienne page coach.html', () => {
+  const lire = f => require('fs').readFileSync(require('path').join(__dirname, '..', f), 'utf8');
+  assert.ok(/var COACH = \{[^}]*coachGlobal: true[^}]*\}/.test(lire('index.html')));
+  assert.ok(!/var COACH = \{[^}]*coachGlobal: true[^}]*\}/.test(lire('coach.html')));
+  assert.ok(/!_coachOptions\(\)\.coachGlobal\) return res;/.test(lire('index.html')));
+});
 if (process.env.REF_FILE) t('COPIE REELLE : rejoue date par date, aucune modification proposee pendant une progression ; donnees intactes', () => { const v = JSON.parse(fs.readFileSync(process.env.REF_FILE, 'utf8'))[0], gel = JSON.stringify(v), c = {}; [...new Set(v.sessions.map(s => s.date))].sort().slice(20).forEach(d => { const r = ARB.arbitrer(CE, { sessions: v.sessions.filter(s => s.date <= d), routines: v.routines }, { maintenant: d }); c[r.statut] = (c[r.statut] || 0) + 1; assert.strictEqual(r.proposition, null, d + r.message); }); assert.strictEqual(JSON.stringify(v), gel); console.log('     ' + JSON.stringify(c)); });
 console.log('\n' + ok + '/' + (ok + ko) + ' tests passes'); process.exit(ko ? 1 : 0);
