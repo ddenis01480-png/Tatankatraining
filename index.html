@@ -3905,6 +3905,8 @@ const ZONES_FEMME = {
 const TATANKAS = { h: { sombre: "muscles-bison.jpg", actif: "muscles-bison-actif.jpg", zones: CARTE_MUSCLES, axes: CARTE_AXES },
   f: { sombre: "muscles-bison-femme.jpg", actif: "muscles-bison-femme-actif.jpg", zones: CARTE_MUSCLES.map(m => ({ ...m, zones: ZONES_FEMME[m.id] })), axes: CARTE_AXES } };
 function tatankaChoisi() { return load(KEYS.tatanka) === "f" ? "f" : "h"; }
+function tatankaDejaChoisi() { const x = load(KEYS.tatanka); return x === "h" || x === "f"; }
+function enregistrerTatanka(s) { return save(KEYS.tatanka, s) !== false; }
 
 const AC = {
   carte: { background: "#141110", border: "1px solid #2b2320", borderRadius: 14, padding: 16 },
@@ -3923,9 +3925,26 @@ class RepliEcran extends React.Component {
 function BarreMuscles({ cases, haut }) {
   return <div style={{ display: "flex", gap: 4 }} aria-hidden="true">{cases.map((c, i) => <div key={i} style={{ flex: 1, height: haut || 12, borderRadius: 3, background: c.couleur }} />)}</div>;
 }
+// Premiere ouverture : une seule question. Le choix vaut pour toute l'appli et se change dans « Etat musculaire ».
+function ChoixTatanka({ onChoix }) {
+  return (
+    <div className="ac-ecran" style={{ background: "#080808", color: "#f4efec", fontSize: 14, lineHeight: 1.45, padding: "28px 18px 40px" }}>{STYLE_AC}
+      <h1 style={{ margin: 0, fontSize: 30, lineHeight: 1.1, fontWeight: 900, letterSpacing: "-.02em" }}>Choisis ton Tatanka</h1>
+      <p style={{ margin: "8px 0 0", fontSize: 15, color: "#c9bfba" }}>Il t'accompagnera dans toute l'appli.</p>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 20 }}>
+        {[["h", "Homme"], ["f", "Femme"]].map(x => (
+          <button key={x[0]} onClick={() => onChoix(x[0])} style={{ padding: 0, overflow: "hidden", borderRadius: 16, border: "1px solid #5a2b1c", background: "#000", color: "#f4efec", cursor: "pointer" }}>
+            <div aria-hidden="true" style={{ aspectRatio: "450 / 709", backgroundImage: "url(" + TATANKAS[x[0]].sombre + ")", backgroundSize: "200% 100%", backgroundPosition: "left top", backgroundRepeat: "no-repeat" }} />
+            <div style={{ background: "#ff6600", color: "#000", padding: "14px 0", fontSize: 17, fontWeight: 900 }}>{x[1]}</div>
+          </button>))}
+      </div>
+      <p style={{ margin: "16px 0 0", fontSize: 13, color: "#a39a96" }}>Tu pourras changer quand tu veux dans « État musculaire ». Ce choix ne modifie que le dessin, pas ton programme ni l'analyse du coach.</p>
+    </div>);
+}
 function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRoutines, onStartSession }) {
   const { CE, pret, r, decisions, setDecisions } = useCoachAccueil(sessions, routines, fatigue);
-  const [message, setMessage] = useState(null), [voirSuivi, setVoirSuivi] = useState(false);
+  const [message, setMessage] = useState(null), [voirSuivi, setVoirSuivi] = useState(false), [aChoisir, setAChoisir] = useState(() => !tatankaDejaChoisi());
+  if (aChoisir && !currentSets) return <ChoixTatanka onChoix={x => { enregistrerTatanka(x); setAChoisir(false); window.scrollTo(0, 0); }} />; // jamais pendant une seance
   if (pret && !r) return <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />;
   const maintenant = Date.now(), res = r && r.res, G = res && res.global, A = G ? actionsCoach(res, decisions) : null, S = G ? syntheseMuscles(G.muscles) : null, E = G ? enteteAccueil(G, A) : null;
   const appliquer = x => { if (x.routines) setRoutines(x.routines); if (x.decisions) setDecisions(x.decisions); setMessage({ ok: x.ok, texte: x.texte }); };
@@ -4140,7 +4159,7 @@ function EtatMusculaire({ sessions, routines, setRoutines, fatigue, setTab }) {
   const groupes = id => { const z = CARTE_MUSCLES.find(x => x.id === id); return z ? z.groupes.map(g => G.muscles.find(m => m.muscle === g)).filter(Boolean) : []; };
   if (detail) return page(<>{retour("État musculaire", () => setDetail(null))}{groupes(detail).map(m => <DetailMuscle key={m.muscle} CE={CE} m={m} res={res} seances={seances} sessions={sessions} />)}</>);
   const S = syntheseMuscles(G.muscles), haut = Math.max(1, ...semaines.map(w => w.p + w.s + w.b)), analyses = res.v4 ? res.v4.exercices.filter(x => x.lecture).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))) : [];
-  const choisirSexe = s => { setSexe(s); setAlerte(save(KEYS.tatanka, s) === false ? "Choix non enregistré sur cet appareil." : ""); };
+  const choisirSexe = s => { setSexe(s); setAlerte(enregistrerTatanka(s) ? "" : "Choix non enregistré sur cet appareil."); };
   const bascule = k => setOuvert(o => ({ ...o, [k]: !o[k] })), toucher = id => setZone(z => z === id ? null : id);
   const ligne = m => { const c = categorieMuscle(m.verdict); return (
     <div key={m.muscle} style={{ padding: "12px 0 0" }}>
@@ -4928,7 +4947,7 @@ function exportData() {
       classementsJournal: load(KEYS.classementsJournal) || { version: 1, entrees: [] },
       coachDecisions: load(KEYS.coachDecisions) || { version: 1, decisions: {} },
       routinesHistorique: load(KEYS.routinesHistorique) || { version: 1, versions: [] },
-      tatanka: tatankaChoisi(),
+      ...(tatankaDejaChoisi() ? { tatanka: tatankaChoisi() } : {}),
     };
     // Appel avec une liste de seances (fin de seance non enregistree) : le fichier contient cette liste, derniere seance comprise.
     if (Array.isArray(arguments[0])) data.sessions = arguments[0];

@@ -57,8 +57,13 @@ t('accueil d origine : code strictement identique a la production', () => {
   assert.strictEqual(net(f(SRC)), net(f(base))); const g = s => { const i = s.indexOf('function CoachPropositions('); return s.slice(i, s.indexOf('function HomeTab(')); }; assert.strictEqual(g(SRC), g(base));
 });
 t('Tatanka : choix enregistre par compte, exporte, jamais ecrase par un import ; carte unique et memes couleurs que l ajout d exercice', () => {
-  assert.ok(/tatanka: "it3_tatanka"/.test(SRC)); assert.ok(/tatanka: tatankaChoisi\(\)/.test(SRC)); assert.ok(/&& !load\(KEYS\.tatanka\)\) save\(KEYS\.tatanka, data\.tatanka\)/.test(SRC));
+  assert.ok(/tatanka: "it3_tatanka"/.test(SRC)); assert.ok(/tatankaDejaChoisi\(\) \? \{ tatanka: tatankaChoisi\(\) \}/.test(SRC)); assert.ok(/&& !load\(KEYS\.tatanka\)\) save\(KEYS\.tatanka, data\.tatanka\)/.test(SRC));
   assert.strictEqual((SRC.match(/function CarteMuscles\(/g) || []).length, 1); assert.strictEqual((SRC.match(/<CarteMuscles /g) || []).length, 2); assert.ok(/fill="#ff6600" opacity="0\.5"/.test(SRC)); assert.ok(/\|\| TATANKAS\.h;/.test(SRC));
+});
+t('choix du Tatanka a la premiere ouverture : une seule fois, jamais pendant une seance, jamais avec le coach desactive', () => {
+  assert.ok(/if \(aChoisir && !currentSets\) return <ChoixTatanka /.test(SRC)); assert.ok(/useState\(\(\) => !tatankaDejaChoisi\(\)\)/.test(SRC)); assert.strictEqual((SRC.match(/<ChoixTatanka /g) || []).length, 1); assert.ok(!/ChoixTatanka/.test(coupe('function HomeTab(', 'const CATEGORIES_MUSCLES')));
+  let v = null; const x = { load: () => v, KEYS: {} }; vm.createContext(x); vm.runInContext(coupe('function tatankaChoisi()', 'function enregistrerTatanka'), x);
+  assert.strictEqual(x.tatankaDejaChoisi(), false); assert.strictEqual(x.tatankaChoisi(), 'h'); v = 'f'; assert.strictEqual(x.tatankaDejaChoisi(), true); assert.strictEqual(x.tatankaChoisi(), 'f'); v = 'abc'; assert.strictEqual(x.tatankaDejaChoisi(), false);
 });
 t('aucune ecriture dans les nouveaux ecrans, sauf le choix du Tatanka et les fonctions de decision existantes', () => {
   const b = coupe('const CATEGORIES_MUSCLES', 'const FREQ_OPTIONS'); assert.deepStrictEqual(b.match(/\bsave\([^)]*\)/g), ['save(KEYS.tatanka, s)']); assert.ok(!/_ecrireVerifie|lsSetNs|localStorage|fetch\(|supa/.test(b));
