@@ -3713,7 +3713,7 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
 }
 function HomeTab({ sessions, currentSets, setTab, fatigue, routines, setRoutines }) {
   const weekSessions = sessions.filter(function(s){ return (new Date() - new Date(s.date)) / 86400000 <= 7; });
-  const weekTonnage = Math.round(weekSessions.reduce(function(a,s){ return a+(s.exercises||[]).reduce(function(b,ex){ return (ex.sets||[]).filter(function(st){ return st.weight&&st.reps; }).reduce(function(c,st){ return c+parseFloat(st.weight)*parseInt(st.reps); },b); },a); },0));
+  const weekTonnage = Math.round(weekSessions.reduce(function(a,s){ return a+(s.exercises||[]).reduce(function(b,ex){ return (ex.sets||[]).filter(function(st){ return st.weight&&st.reps; }).reduce(function(c,st){ return c+parseFloat(st.weight)*parseInt(st.reps); },b); },0); },0));
   const fat = fatigueAffichage(fatigue);
   const streak = (function(){
     var dates=sessions.map(function(x){ return x.date.slice(0,10); });
