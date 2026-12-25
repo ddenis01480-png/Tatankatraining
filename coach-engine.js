@@ -1828,6 +1828,9 @@
       muscle: proposition.muscle || null, avant: proposition.avant, apres: proposition.apres };
     var anc = o.decisions[proposition.id];
     if (anc) { var a0 = {}; Object.keys(anc).forEach(function (k) { if (k !== "precedentes") a0[k] = anc[k]; }); out.decisions[proposition.id].precedentes = (Array.isArray(anc.precedentes) ? anc.precedentes : []).concat([a0]); }
+    // Lot 3 : decision du coach global (coach-arbitre.js) : tout ce qu'il faut pour mesurer son effet et l'annuler.
+    if (proposition.global) { var dg = out.decisions[proposition.id]; dg.global = true; dg.fourchette = proposition.cible ? proposition.cible.fourchette : null;
+      ["titre", "raison", "muscleDonneur", "mesureAvant", "objectif", "changements", "reference", "empreinteApres"].forEach(function (k) { if (proposition[k] !== undefined) dg[k] = proposition[k]; }); }
     if (proposition.v4) { var dv = out.decisions[proposition.id]; dv.v4 = true; dv.titre = proposition.titre || null; dv.raison = proposition.raison || null; dv.fourchette = proposition.cible ? proposition.cible.fourchette : null; }
     return out;
   }
@@ -2479,6 +2482,8 @@
     // 5 bis. propositions d'adaptation (0.18.0)
     fatiguePourAdaptation: fatiguePourAdaptation, propositionsAdaptation: propositionsAdaptation, appliquerProposition: appliquerProposition, chargeCibleActive: chargeCibleActive,
     DUREE: DUREE, dureeExercice: dureeExercice, dureeRoutine: dureeRoutine, dureeProgramme: dureeProgramme, comparerDurees: comparerDurees,
+    // lot 3 : briques lues par l'arbitre (coach-arbitre.js), inchangees
+    exercicesDuProgramme: exercicesDuProgramme, seancesApres: seancesApres, productivite: productivite, nouvelleFourchette: nouvelleFourchette, texteFourchette: texteFourchette, chiffre: chiffre,
     decisionsVides: decisionsVides, lireDecisions: lireDecisions, enregistrerDecision: enregistrerDecision,
     V4: V4, rirViseV4: rirViseV4, lectureSeanceV4: lectureSeanceV4, analyseExerciceV4: analyseExerciceV4, baisseV4: baisseV4, chargesConnues: chargesConnues,
     estimationRepsV4: estimationRepsV4, performanceReelleA: performanceReelleA, bilanDecisionV4: bilanDecisionV4, annulerDecision: annulerDecision,

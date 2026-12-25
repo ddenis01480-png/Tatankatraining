@@ -89,8 +89,8 @@ t('_isPremium : comportement IDENTIQUE a main pour tout profil sans beta_active 
   cur.__set(undefined, undefined, { beta_active: true }); assert.strictEqual(vm.runInContext('_isPremium()', cur), true); assert.ok(n >= 400);
 });
 t('V1 INCHANGE : _isPremium + moteur de progression (getProgressionTip) identiques a main, sur entrees fixes', () => {
-  // Depuis le lot 2 (25/12/2026) : reference = main 70bd08d (production), plus l'ancien main 0bc456c.
-  const { execSync } = require('child_process'); const base = execSync('git show 70bd08d:index.html', { cwd: __dirname + '/..', maxBuffer: 1e8 }).toString();
+  // Depuis le lot 3 (25/12/2026) : reference = main cb08cb0 (production), plus l'ancien main 0bc456c.
+  const { execSync } = require('child_process'); const base = execSync('git show cb08cb0:index.html', { cwd: __dirname + '/..', maxBuffer: 1e8 }).toString();
   const grab = (src, sig) => { const i = src.indexOf(sig); let d = 0; for (let p = src.indexOf('{', i); p < src.length; p++) { if (src[p] === '{') d++; if (src[p] === '}' && --d === 0) return src.slice(i, p + 1); } };
   for (const sig of ['function getProgressionTip(', 'function checkStagnation(', 'function normalizeSessions('] /* autoBackup : modifie volontairement par le lot 1 */)
     assert.strictEqual(grab(SRC, sig), grab(base, sig), sig + ' modifie');

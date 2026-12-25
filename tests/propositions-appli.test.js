@@ -82,7 +82,8 @@ t('Compte non confirme (identite en cours de chargement) : aucune ecriture', () 
 t('Source : carte sur l\'Accueil, decision uniquement au clic ; pre-remplissage par la charge acceptee ; export inclut decisions et archive', () => {
   const carte = cut('function CoachPropositions(', 'function HomeTab(');
   assert.ok(/onClick=\{\(\) => decider\(p, "acceptee"\)\}/.test(carte) && /onClick=\{\(\) => decider\(p, "refusee"\)\}/.test(carte));
-  assert.strictEqual((carte.match(/decider\(/g) || []).length, 3, 'decider : definition + 2 boutons, aucun appel automatique');
+  assert.strictEqual((carte.match(/decider\(/g) || []).length, 5, 'decider : definition + 2 boutons (charge) + 2 boutons (coach global, lot 3), aucun appel automatique');
+  assert.strictEqual((carte.match(/onClick=\{\(\) => decider\(/g) || []).length, 4, 'toujours au clic');
   assert.ok(!/appliquerProposition/.test(carte), 'la carte n\'applique rien elle-meme');
   assert.ok(/<CoachPropositions sessions=\{sessions\} routines=\{routines\} setRoutines=\{setRoutines\} fatigue=\{fatigue\} \/>/.test(cut('function HomeTab(', 'const FREQ_OPTIONS')));
   assert.ok(/weight: chargeCoach !== null \? String\(chargeCoach\) : \(lastSets\[i\]/.test(SRC));
