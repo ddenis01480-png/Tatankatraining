@@ -1574,7 +1574,7 @@ function carteZoneExercice(CE, nom) {
   return z ? z.id : null;
 }
 function CarteMuscles({ choix, onChoix, sexe }) {
-  const T = TATANKAS[sexe || tatankaChoisi()] || TATANKAS.h; // illustration du Tatanka choisi (homme tant que la femme manque)
+  const T = TATANKAS[sexe || tatankaChoisi()] || TATANKAS.h; // illustration du Tatanka choisi
   const m = choix ? T.zones.find(x => x.id === choix) : null;
   const IMG = { x: 140, y: 0, width: 1300, height: 1024, preserveAspectRatio: "none" };
   return (
@@ -3887,9 +3887,23 @@ function useCoachAccueil(sessions, routines, fatigue) {
   return { CE: CE, pret: pret, r: pret ? _coachAccueil.r : null, decisions: decisions, setDecisions: setDecisions };
 }
 function accueilCoachActif() { return _coachV4Actif() && !!_coachOptions().coachGlobal && !!window.TatankaArbitre && !!coachEngine(); }
-// Tatanka homme / femme : choix garde par compte sur l'appareil. L'illustration femme reste a creer : TATANKAS.f la recevra
-// ({ sombre, actif, zones, axes }). Tant qu'elle manque, l'ajout d'exercice garde le Tatanka homme.
-const TATANKAS = { h: { sombre: "muscles-bison.jpg", actif: "muscles-bison-actif.jpg", zones: CARTE_MUSCLES, axes: CARTE_AXES }, f: null };
+// Tatanka homme / femme : choix garde par compte sur l'appareil, applique aussi a l'ajout d'exercice.
+// Zones du Tatanka femme : memes 11 groupes, memes identifiants ; seul le trace change (tests/tatanka-femme.test.js).
+const ZONES_FEMME = {
+  pecs: [["F",[[470,203],[437,198],[409,214],[390,252],[387,287],[409,313],[446,317],[470,301]]]],
+  dos: [["B",[[1105,167],[1072,171],[1051,188],[1060,212],[1105,233]]],["B",[[1105,222],[1064,203],[1036,216],[1022,255],[1024,293],[1036,349],[1046,390],[1105,399]]]],
+  epaules: [["F",[[401,193],[366,191],[337,212],[327,248],[339,275],[366,267],[387,245],[399,215]]],["B",[[1049,191],[1004,191],[974,214],[964,255],[984,272],[1013,251],[1037,221]]]],
+  biceps: [["F",[[383,263],[352,269],[332,295],[318,338],[330,368],[356,356],[375,318],[384,287]]]],
+  triceps: [["B",[[1018,258],[984,272],[960,293],[945,336],[957,365],[987,354],[1010,320],[1023,289]]]],
+  abdos: [["F",[[470,329],[414,330],[402,355],[401,392],[429,411],[470,416]]]],
+  quadriceps: [["F",[[433,501],[390,479],[361,496],[346,556],[350,612],[366,652],[403,651],[426,604],[435,556]]]],
+  adducteurs: [["F",[[467,505],[438,503],[437,556],[428,610],[437,618],[454,584],[464,548]]]],
+  fessiers: [["B",[[1105,411],[1036,418],[1010,460],[998,505],[1025,534],[1072,538],[1102,524]]]],
+  ischios: [["B",[[1096,539],[1034,541],[986,522],[983,580],[994,640],[1017,676],[1060,656],[1082,608]]]],
+  mollets: [["B",[[1042,688],[1004,696],[979,726],[975,766],[994,793],[1030,796],[1048,766],[1052,726]]]]
+};
+const TATANKAS = { h: { sombre: "muscles-bison.jpg", actif: "muscles-bison-actif.jpg", zones: CARTE_MUSCLES, axes: CARTE_AXES },
+  f: { sombre: "muscles-bison-femme.jpg", actif: "muscles-bison-femme-actif.jpg", zones: CARTE_MUSCLES.map(m => ({ ...m, zones: ZONES_FEMME[m.id] })), axes: CARTE_AXES } };
 function tatankaChoisi() { return load(KEYS.tatanka) === "f" ? "f" : "h"; }
 
 const AC = {
