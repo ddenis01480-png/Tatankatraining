@@ -73,6 +73,8 @@
 <!-- Coach V2 : moteur d'analyse en lecture seule. S'il ne se charge pas, l'appli garde ses calculs V1. -->
 <script src="/stockage-durable.js"></script>
 <script src="/coach-engine.js"></script>
+<!-- Coach global (lot 3). S'il ne se charge pas, le coach V4 continue exactement comme avant. -->
+<script src="/coach-arbitre.js"></script>
 <!-- Notification de fin de repos (appli fermee). S'il ne se charge pas, le minuteur marche comme avant. -->
 <script src="/notif-repos.js"></script>
 <style>
@@ -3492,10 +3494,27 @@ function decisionCoach(CE, p, statut, routinesAffichees, le) {
   _ecrireVerifie(KEYS.coachDecisions, d);
   return { ok: true, routines: routines, decisions: d, texte: statut === "acceptee" ? "Programme mis à jour : " + p.titre + "." : "Proposition écartée." };
 }
+// COACH GLOBAL (lot 3, coach-arbitre.js) : avec le coach V4, c'est lui seul qui parle du PROGRAMME (une proposition au plus, volume et
+// duree constants). La V4 garde les charges. En cas de souci, le resultat V4 est rendu tel quel.
+function avecCoachGlobal(CE, res, donnees) {
+  const ARB = typeof window !== "undefined" ? window.TatankaArbitre : null;
+  if (!ARB || !res || _coachOptions().sansDeplacements) return res;
+  try {
+    const g = ARB.arbitrer(CE, donnees, Object.assign({ normaliserNom: cleExercice, base: res, maintenant: res.aujourdhui }, optionsMuscles(CE)));
+    const remplacees = (g.proposition && g.proposition.remplaceCharge) || [];
+    const propositions = res.propositions.filter(p => ARB.TYPES_PROGRAMME.indexOf(p.type) < 0 && remplacees.indexOf(p.cible.exercice) < 0
+      && !(g.chargesEnPause && (p.type === "fourchette_temporaire" || p.apres.charge > p.avant.charge)));
+    return { ...res, propositions: propositions, sansSolution: [], global: g };
+  } catch (e) { console.warn("[coach] global", e && e.message); return res; }
+}
 // Calcul des propositions du coach : UNE seule fonction pour l'accueil et pour la seance (memes options, memes resultats).
 function calculPropositionsCoach(CE, sessions, routines, fatigue, decisions, v4) {
   if (!CE || typeof CE.propositionsAdaptation !== "function") return null;
-  try { return CE.propositionsAdaptation({ sessions: sessions || [], routines: routines || [], fatigue: fatigue, decisions: decisions }, Object.assign({ normaliserNom: cleExercice, sansDeplacements: !!_coachOptions().sansDeplacements }, optionsMuscles(CE), v4 ? { v4: true } : {})); }
+  try {
+    const donnees = { sessions: sessions || [], routines: routines || [], fatigue: fatigue, decisions: decisions };
+    const res = CE.propositionsAdaptation(donnees, Object.assign({ normaliserNom: cleExercice, sansDeplacements: !!_coachOptions().sansDeplacements }, optionsMuscles(CE), v4 ? { v4: true } : {}));
+    return v4 && typeof avecCoachGlobal === "function" ? avecCoachGlobal(CE, res, donnees) : res;
+  }
   catch (e) { console.warn("[coach] propositions", e && e.message); return null; }
 }
 // SEANCE (Coach V4) : proposition de CHARGE du coach pour un exercice de la seance en cours, affichee dans sa carte.
@@ -3560,7 +3579,7 @@ function annulerDecisionCoach(CE, id, le) {
   const h = load(KEYS.routinesHistorique), versions = h && Array.isArray(h.versions) ? h.versions : [];
   const v = versions.filter(x => x && x.proposition === id).slice(-1)[0], d = (load(KEYS.coachDecisions) || { decisions: {} }).decisions[id];
   if (!v || !Array.isArray(v.routines) || !d || d.statut !== "acceptee") return echec;
-  const actuelles = load(KEYS.routines) || [], out = JSON.parse(JSON.stringify(actuelles)), ap = d.apres || {};
+  const actuelles = load(KEYS.routines) || [], ap = d.apres || {}; let out = JSON.parse(JSON.stringify(actuelles));
   // Lot 2 : on ne retire QUE ce que le coach a pose, et seulement si c'est encore sa valeur. L'exercice est retrouve par son nom,
   // meme deplace ; une valeur changee a la main depuis (charge, fourchette, series...) est toujours gardee.
   const memeNom = e => e && cleExercice(e.name) === d.exercice, plage = d.type === "fourchette_temporaire" ? ap.fourchette : ap.retablirFourchette || null;
@@ -3569,7 +3588,10 @@ function annulerDecisionCoach(CE, id, le) {
     const bons = tous.filter(x => memeFourchette(x.e)), l = bons.length ? bons : tous; return (l.find(x => x.r === String(routineId)) || l[0] || {}).e; };
   const remettre = (ec, ea, champs) => champs.forEach(k => { if (ea[k] === undefined) delete ec[k]; else ec[k] = ea[k]; });
   let n = 0;
-  out.forEach(rc => (rc && Array.isArray(rc.exercises) ? rc.exercises : []).forEach(ec => {
+  if (d.global) { // lot 3 : changement de programme ; l'arbitre remet seulement les valeurs encore posees par le coach
+    const x = window.TatankaArbitre ? window.TatankaArbitre.annuler(CE, actuelles, d, { normaliserNom: cleExercice }) : null; if (!x || !x.ok) return echec;
+    out = x.routines; n = x.n;
+  } else out.forEach(rc => (rc && Array.isArray(rc.exercises) ? rc.exercises : []).forEach(ec => {
     if (!memeNom(ec)) return; const ea = avantDe(rc.id); if (!ea) return;
     if (ap.charge > 0 && ec.chargeCible === ap.charge && ec.chargeCibleLe === d.le) { remettre(ec, ea, ["chargeCible", "chargeCibleLe"]); n++; }
     if (plage && ec.repsTarget === plage && (d.type !== "fourchette_temporaire" || ec.fourchetteOrigine === ap.origine)) { remettre(ec, ea, ["repsTarget", "fourchetteOrigine", "chargeSuivanteV4"]);
@@ -3591,6 +3613,7 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
   const [decisions, setDecisions] = useState(() => load(KEYS.coachDecisions));
   const [message, setMessage] = useState(null);
   const [voirV4, setVoirV4] = useState(false);
+  const [voirMuscles, setVoirMuscles] = useState(false);
   const CE = coachEngine(), v4 = _coachV4Actif();
   // 0.20.0 : calcul refait seulement quand les seances, le programme, la fatigue ou les decisions changent (reference sur un an).
   const optsM = optionsMuscles(CE), cleChoix = JSON.stringify(optsM.classements || null);
@@ -3604,7 +3627,8 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
   // V4 : derniere seance de chaque exercice du programme (diagnostic), et decisions V4 acceptees qu'on peut annuler.
   const diagsV4 = v4 && res.v4 ? res.v4.exercices.filter(x => x.lecture).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))) : [];
   const decV4 = v4 ? Object.keys((decisions && decisions.decisions) || {}).map(k => Object.assign({ id: k }, decisions.decisions[k])).filter(x => x.v4 && x.statut === "acceptee").sort((a, b) => String(b.le).localeCompare(String(a.le))).slice(0, 3) : [];
-  if (!liste.length && !sansSolution.length && !message && !diagsV4.length && !decV4.length) return null;
+  const G = res.global || null, COUL_G = { programme_ok: "#4CAF50", proposition: "#ff6600", essai: "#4FC3F7", surveiller: "#FFC107", effort: "#FFC107", fatigue: "#e74c3c", donnees_insuffisantes: "#888" };
+  if (!liste.length && !sansSolution.length && !message && !diagsV4.length && !decV4.length && !G) return null;
   function annuler(id) {
     const r = annulerDecisionCoach(CE, id, new Date().toISOString());
     if (r.routines) setRoutines(r.routines);
@@ -3622,6 +3646,30 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
     <div style={{ background: "#100808", border: "1px solid #2a1010", borderRadius: 12, padding: "10px 12px" }}>
       <div style={{ fontSize: 10, fontWeight: 700, color: "#e74c3c", letterSpacing: ".12em", marginBottom: 6 }}>PROPOSITIONS DU COACH{v4 ? " · V4" : ""}</div>
       {message && <div style={{ fontSize: 11, color: message.ok ? "#4CAF50" : "#FFC107", marginBottom: 6 }}>{message.texte}</div>}
+      {G && (
+        <div style={{ borderLeft: "3px solid " + COUL_G[G.statut], paddingLeft: 10, marginBottom: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 900, color: "#eee", lineHeight: 1.35 }}>{G.message}</div>
+          {G.detail && <div style={{ fontSize: 11, color: "#aaa", marginTop: 3, lineHeight: 1.45 }}>{G.detail}</div>}
+          {G.proposition && <div style={{ fontSize: 10, color: "#777", marginTop: 3 }}>⏱ {G.proposition.duree.texte}</div>}
+          {G.proposition && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <button onClick={() => decider(G.proposition, "acceptee")} style={bouton("#1f3a1f", "#4CAF50", "#cfe9cf")}>Accepter</button>
+            <button onClick={() => decider(G.proposition, "refusee")} style={bouton("#1a1a1a", "#333", "#999")}>Refuser</button>
+          </div>}
+          {G.suivi.filter(x => x.statut === "acceptee").slice(0, 2).map(x => (
+            <div key={"g-" + x.id} style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center" }}>
+              <div style={{ flex: 1, fontSize: 11, color: "#aaa", lineHeight: 1.4 }}>Accepté le {fmtDate(String(x.le).slice(0, 10))} : {x.titre} · <span style={{ color: x.conseilAnnuler ? "#FFC107" : "#aaa" }}>{x.texte}{x.conseilAnnuler ? ". Je te conseille de l'annuler." : ""}</span></div>
+              <button onClick={() => annuler(x.id)} style={{ background: "#1a1a1a", border: "1px solid #333", color: "#999", borderRadius: 8, padding: "6px 10px", fontSize: 11, fontWeight: 800, cursor: "pointer" }}>Annuler</button>
+            </div>
+          ))}
+          <button onClick={() => setVoirMuscles(!voirMuscles)} style={{ background: "none", border: "none", color: "#4FC3F7", fontSize: 11, fontWeight: 800, padding: "8px 0 0", cursor: "pointer" }}>{voirMuscles ? "▾" : "▸"} État de tes muscles</button>
+          {voirMuscles && G.muscles.filter(m => m.verdict !== "non_travaille").map(m => (
+            <div key={"gm-" + m.muscle} style={{ marginTop: 6, fontSize: 11, color: "#aaa", lineHeight: 1.4 }}>
+              <span style={{ color: "#ddd", fontWeight: 800 }}>{m.libelle}</span> · {m.texteVerdict}{m.retard ? " (en retard)" : ""}{m.elargi ? " (lu sur " + m.fenetre + " jours)" : ""}
+              <div style={{ fontSize: 10, color: "#777" }}>{String(m.direct).replace(".", ",")} séries directes + {String(m.indirect).replace(".", ",")} indirectes par semaine · {String(m.frequence).replace(".", ",")} fois{m.stimulation === "surcharge" ? " · au-dessus de ta référence" : m.stimulation === "sous_stimule" ? " · sous ta référence" : ""}</div>
+            </div>
+          ))}
+        </div>
+      )}
       {liste.map(p => (
         <div key={p.id} style={{ borderTop: "1px solid #2a1010", paddingTop: 8, marginTop: 6 }}>
           <div style={{ fontSize: 13, fontWeight: 900, color: "#eee" }}>{p.titre}</div>
