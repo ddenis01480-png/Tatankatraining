@@ -965,7 +965,7 @@ function applyImport(data, current, opts) {
 // rirCible : RIR vise par le programme (3/2/1...), simple indication affichee dans la liste ; jamais recopie dans le RIR reel.
 // Les series plus anciennes n'ont pas rirSaisi : leur RIR est « non verifie ».
 function parseRir(v) { if (v === null || v === undefined || v === "") return null; const n = parseInt(v, 10); return (isNaN(n) || n < 0 || n > 10) ? null : n; }
-const KEYS = { routines: "it3_routines", sessions: "it3_sessions", fatigue: "it3_fatigue", cycle: "it3_cycle", supps: "it3_supps", customEx: "it3_customEx", classements: "it3_classements", classementsJournal: "it3_classements_journal", coachDecisions: "it3_coach_decisions", routinesHistorique: "it3_routines_historique" };
+const KEYS = { routines: "it3_routines", sessions: "it3_sessions", fatigue: "it3_fatigue", cycle: "it3_cycle", supps: "it3_supps", customEx: "it3_customEx", classements: "it3_classements", classementsJournal: "it3_classements_journal", coachDecisions: "it3_coach_decisions", routinesHistorique: "it3_routines_historique", tatanka: "it3_tatanka" };
 function load(k) { try { const v = lsGetNs(k); return v ? JSON.parse(v) : null; } catch(e) { return null; } }
 function save(k, v) { return lsSetNs(k, JSON.stringify(v)); } // true = ecrit et relu (voir lsSetNs)
 
@@ -1563,8 +1563,8 @@ function carteChemin(pts) {
   for (let i = 0; i < n; i++) d += " Q" + pts[i].join(",") + " " + mil(pts[i], pts[(i + 1) % n]).join(",");
   return d + " Z";
 }
-function carteFormes(m) {
-  return m.zones.flatMap(([vue, pts]) => { const c = CARTE_AXES[vue]; return [carteChemin(pts), carteChemin(pts.map(([x, y]) => [2 * c - x, y]))]; });
+function carteFormes(m, axes) {
+  return m.zones.flatMap(([vue, pts]) => { const c = (axes || CARTE_AXES)[vue]; return [carteChemin(pts), carteChemin(pts.map(([x, y]) => [2 * c - x, y]))]; });
 }
 // Zone (id de CARTE_MUSCLES) d'un exercice d'apres son muscle principal ; null si non reconnu.
 function carteZoneExercice(CE, nom) {
@@ -1573,8 +1573,9 @@ function carteZoneExercice(CE, nom) {
   const z = p ? CARTE_MUSCLES.find(m => m.groupes.indexOf(p) !== -1) : null;
   return z ? z.id : null;
 }
-function CarteMuscles({ choix, onChoix }) {
-  const m = choix ? CARTE_MUSCLES.find(x => x.id === choix) : null;
+function CarteMuscles({ choix, onChoix, sexe }) {
+  const T = TATANKAS[sexe || tatankaChoisi()] || TATANKAS.h; // illustration du Tatanka choisi (homme tant que la femme manque)
+  const m = choix ? T.zones.find(x => x.id === choix) : null;
   const IMG = { x: 140, y: 0, width: 1300, height: 1024, preserveAspectRatio: "none" };
   return (
     <svg viewBox="140 0 1300 1024" style={{ width: "100%", display: "block", WebkitTapHighlightColor: "transparent" }} role="img" aria-label="Choisir un muscle">
@@ -1582,15 +1583,15 @@ function CarteMuscles({ choix, onChoix }) {
         <filter id="tt-carte-flou" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
         <filter id="tt-carte-halo" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="14" /></filter>
         {m && <mask id="tt-carte-masque" maskUnits="userSpaceOnUse" x="140" y="0" width="1300" height="1024">
-          <g fill="#fff" stroke="#fff" strokeWidth="6" strokeLinejoin="round" filter="url(#tt-carte-flou)">{carteFormes(m).map((d, i) => <path key={i} d={d} />)}</g>
+          <g fill="#fff" stroke="#fff" strokeWidth="6" strokeLinejoin="round" filter="url(#tt-carte-flou)">{carteFormes(m, T.axes).map((d, i) => <path key={i} d={d} />)}</g>
         </mask>}
       </defs>
-      <image href="muscles-bison.jpg" {...IMG} />
-      {m && <g fill="#ff6600" opacity="0.5" filter="url(#tt-carte-halo)" style={{ pointerEvents: "none" }}>{carteFormes(m).map((d, i) => <path key={i} d={d} />)}</g>}
-      {m && <image href="muscles-bison-actif.jpg" {...IMG} mask="url(#tt-carte-masque)" style={{ pointerEvents: "none" }} />}
-      {CARTE_MUSCLES.map(x => (
+      <image href={T.sombre} {...IMG} />
+      {m && <g fill="#ff6600" opacity="0.5" filter="url(#tt-carte-halo)" style={{ pointerEvents: "none" }}>{carteFormes(m, T.axes).map((d, i) => <path key={i} d={d} />)}</g>}
+      {m && <image href={T.actif} {...IMG} mask="url(#tt-carte-masque)" style={{ pointerEvents: "none" }} />}
+      {T.zones.map(x => (
         <g key={x.id} onClick={() => onChoix(choix === x.id ? null : x.id)} style={{ cursor: "pointer" }} fill="transparent">
-          {carteFormes(x).map((d, i) => <path key={i} d={d} />)}
+          {carteFormes(x, T.axes).map((d, i) => <path key={i} d={d} />)}
         </g>
       ))}
     </svg>
@@ -3806,6 +3807,385 @@ function HomeTab({ sessions, currentSets, setTab, fatigue, routines, setRoutines
     </div>
   );
 }
+// ═══ NOUVEL ACCUEIL (synthese et pilotage) + PAGE ETAT MUSCULAIRE ═══
+// Affiches seulement quand le coach global parle (Coach V4 active). Sinon, ou en cas de panne : HomeTab, l'accueil d'origine, inchange.
+// Aucun verdict n'est calcule ici : tout vient du meme resultat que le coach (calculPropositionsCoach). Accepter, Refuser et Annuler
+// passent par les fonctions existantes (decisionCoach, annulerDecisionCoach). Fonctions sans JSX testees : tests/nouvel-accueil.test.js.
+const CATEGORIES_MUSCLES = [
+  { id: "progression", label: "en progression", titre: "En progression", couleur: "#4CAF50", verdicts: ["progresse"] },
+  { id: "lent", label: "progresse lentement", titre: "Progresse lentement", couleur: "rgba(76,175,80,.45)", texte: "#8fcf92", verdicts: ["ralentit"] },
+  { id: "surveiller", label: "à surveiller", titre: "À surveiller", couleur: "#FFC107", verdicts: ["a_surveiller"] },
+  { id: "difficulte", label: "en difficulté", titre: "En difficulté", couleur: "#e74c3c", verdicts: ["stagne", "regresse"] },
+  { id: "sans", label: "sans verdict", titre: "Sans verdict", couleur: "#888", texte: "#aaa", verdicts: ["illisible", "indirect", "non_travaille"] }
+];
+function categorieMuscle(verdict) { return CATEGORIES_MUSCLES.find(c => c.verdicts.indexOf(verdict) >= 0) || CATEGORIES_MUSCLES[4]; }
+function nombre1(x) { return String(Math.round((Number(x) || 0) * 10) / 10).replace(".", ","); }
+function pluriel1(n, mot) { return n + " " + mot + (n > 1 ? "s" : ""); }
+function minuscule1(t) { t = String(t || ""); return t.charAt(0).toLowerCase() + t.slice(1); }
+function listeTexte(l) { return l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " et " + l[l.length - 1]; }
+// Compteurs de la synthese : chaque muscle du coach est compte une fois, et une seule.
+function syntheseMuscles(muscles) {
+  const l = Array.isArray(muscles) ? muscles : [], par = {};
+  CATEGORIES_MUSCLES.forEach(c => { par[c.id] = l.filter(m => categorieMuscle(m.verdict).id === c.id).sort((a, b) => (b.verdict === "illisible") - (a.verdict === "illisible")); });
+  const reguliers = par.progression.filter(m => m.compte && m.compte.total > 0).slice()
+    .sort((a, b) => b.compte.progressions - a.compte.progressions || b.compte.progressions / b.compte.total - a.compte.progressions / a.compte.total).slice(0, 3);
+  return { total: l.length, par: par, reguliers: reguliers, barre: CATEGORIES_MUSCLES.flatMap(c => par[c.id].map(m => ({ muscle: m.muscle, couleur: c.id === "sans" && m.verdict !== "illisible" ? "#2f2927" : c.couleur }))) };
+}
+// Prochaine routine : celle qui suit la derniere routine faite, dans l'ordre de l'utilisateur. Jamais un jour invente.
+function prochaineRoutine(routines, sessions) {
+  const l = (routines || []).filter(r => r && Array.isArray(r.exercises) && r.exercises.length); if (!l.length) return null;
+  const rang = s => l.findIndex(r => String(r.id) === String(s.routineId)); let der = null;
+  (sessions || []).forEach(s => { if (s && s.date && s.routineId !== null && s.routineId !== undefined && rang(s) >= 0 && (!der || s.date > der.date || (s.date === der.date && Number(s.id) >= Number(der.id)))) der = s; });
+  return der ? l[(rang(der) + 1) % l.length] : l[0];
+}
+function nomRoutine(r) { const t = String((r && r.name) || "Routine").trim(), i = t.indexOf(" - "); return { court: i > 0 ? t.slice(0, i) : t, suite: i > 0 ? t.slice(i + 3) : "" }; }
+// Chiffres des 7 derniers jours : chaque serie faite est comptee une fois (charge x repetitions).
+function resumeSemaine(sessions, maintenant) {
+  const l = (sessions || []).filter(s => s && s.date && (maintenant - new Date(s.date)) / 86400000 <= 7); let kg = 0;
+  l.forEach(s => (s.exercises || []).forEach(e => (e.sets || []).forEach(z => { if (z.weight && z.reps) kg += parseFloat(z.weight) * parseInt(z.reps); })));
+  return { seances: l.length, tonnage: Math.round(kg) };
+}
+function tonnageTexte(kg) { return kg <= 0 ? "—" : kg >= 1000 ? nombre1(kg / 1000) + " t" : kg + " kg"; }
+function joursAffilee(sessions, maintenant) {
+  const d = {}; (sessions || []).forEach(s => { if (s && s.date) d[String(s.date).slice(0, 10)] = true; }); let n = 0;
+  for (let i = 0; i < 365; i++) { if (d[new Date(maintenant - i * 86400000).toISOString().slice(0, 10)]) n++; else if (i > 0) break; }
+  return n;
+}
+// Tout ce qui attend une reponse. Le programme d'abord, puis TOUTES les propositions de charge (aucune limite d'affichage).
+function actionsCoach(res, decisions) {
+  const G = (res && res.global) || null, suivi = G ? G.suivi.filter(x => x.statut === "acceptee") : [];
+  const v4 = Object.keys((decisions && decisions.decisions) || {}).map(k => Object.assign({ id: k }, decisions.decisions[k])).filter(x => x.v4 && x.statut === "acceptee").sort((a, b) => String(b.le).localeCompare(String(a.le)));
+  return { programme: G ? G.proposition : null, charges: ((res && res.propositions) || []).slice(), aAnnuler: suivi.filter(x => x.conseilAnnuler), suivi: suivi, essai: G && G.statut === "essai" ? suivi[0] || null : null, decisionsV4: v4 };
+}
+function enteteAccueil(G, A) {
+  const n = A.charges.length, charges = n ? pluriel1(n, "charge") + " à valider." : "";
+  if (G.statut === "proposition") return { titre: "J'ai une adaptation à te proposer.", texte: n ? (n + 1) + " réponses attendues : 1 pour ton programme, " + n + " pour tes charges." : "Une action est nécessaire : accepte ou refuse." };
+  if (G.statut === "essai") return { titre: "Changement à l'essai.", texte: "Entraîne-toi normalement, je mesure le résultat." + (charges ? " " + charges : "") };
+  if (G.statut === "donnees_insuffisantes") return { titre: "J'apprends à te connaître.", texte: G.message };
+  return { titre: G.message, texte: charges ? charges : ["effort", "fatigue"].indexOf(G.statut) >= 0 ? "Un conseil pour toi, ton programme ne change pas." : G.detail };
+}
+// Un seul calcul du coach, garde en memoire et partage par l'accueil et la page Etat musculaire. Rien n'est enregistre.
+let _coachAccueil = null;
+function _cleCoachAccueil(CE, sessions, routines, fatigue, decisions) {
+  return { sessions: sessions, routines: routines, fatigue: fatigue, texte: JSON.stringify([(window.currentUser && window.currentUser.id) || "", today(), decisions || null, optionsMuscles(CE).classements || null]) };
+}
+function _memeCle(a, b) { return !!a && a.sessions === b.sessions && a.routines === b.routines && a.fatigue === b.fatigue && a.texte === b.texte; }
+function calculAccueil(CE, sessions, routines, fatigue, decisions) {
+  const res = calculPropositionsCoach(CE, sessions, routines, fatigue, decisions, true); if (!res || !res.global) return null;
+  let bilan = null;
+  try { const o = Object.assign({ normaliserNom: cleExercice }, optionsMuscles(CE)); bilan = CE.bilanEntrainement(CE.normaliserSeances(sessions || [], o), Object.assign({ fin: res.aujourdhui }, o)).compte; } catch (e) { bilan = null; }
+  return { res: res, bilan: bilan };
+}
+function useCoachAccueil(sessions, routines, fatigue) {
+  const CE = coachEngine(), [decisions, setDecisions] = useState(() => load(KEYS.coachDecisions)), [, relire] = useState(0);
+  const cle = _cleCoachAccueil(CE, sessions, routines, fatigue, decisions), pret = !!_coachAccueil && _memeCle(_coachAccueil.cle, cle);
+  useEffect(() => {
+    if (pret) return undefined;
+    const id = setTimeout(() => { let r = null; try { r = calculAccueil(CE, sessions, routines, fatigue, decisions); } catch (e) { console.warn("[accueil]", e && e.message); } _coachAccueil = { cle: cle, r: r }; relire(n => n + 1); }, 30);
+    return () => clearTimeout(id);
+  });
+  return { CE: CE, pret: pret, r: pret ? _coachAccueil.r : null, decisions: decisions, setDecisions: setDecisions };
+}
+function accueilCoachActif() { return _coachV4Actif() && !!_coachOptions().coachGlobal && !!window.TatankaArbitre && !!coachEngine(); }
+// Tatanka homme / femme : choix garde par compte sur l'appareil. L'illustration femme reste a creer : TATANKAS.f la recevra
+// ({ sombre, actif, zones, axes }). Tant qu'elle manque, l'ajout d'exercice garde le Tatanka homme.
+const TATANKAS = { h: { sombre: "muscles-bison.jpg", actif: "muscles-bison-actif.jpg", zones: CARTE_MUSCLES, axes: CARTE_AXES }, f: null };
+function tatankaChoisi() { return load(KEYS.tatanka) === "f" ? "f" : "h"; }
+
+const AC = {
+  carte: { background: "#141110", border: "1px solid #2b2320", borderRadius: 14, padding: 16 },
+  lien: { background: "none", border: "none", color: "#ff8a4d", fontSize: 13, fontWeight: 700, padding: "12px 0 2px", minHeight: 40, cursor: "pointer", textAlign: "left" },
+  bouton: { minHeight: 46, borderRadius: 12, border: "1px solid #2b2320", background: "#141110", color: "#f4efec", fontSize: 14, fontWeight: 700, cursor: "pointer" },
+  refuser: { minHeight: 48, borderRadius: 12, border: "1px solid #4a3a35", background: "transparent", color: "#f4efec", fontSize: 15, fontWeight: 700, cursor: "pointer" },
+  h2: { margin: 0, fontSize: 20, fontWeight: 900, color: "#f4efec" }
+};
+const STYLE_AC = <style>{".ac-ecran button{font-family:inherit}.ac-ecran button:disabled{opacity:.5}"}</style>;
+class RepliEcran extends React.Component {
+  constructor(p) { super(p); this.state = { panne: false }; }
+  static getDerivedStateFromError() { return { panne: true }; }
+  componentDidCatch(e) { console.warn("[accueil] repli", e && e.message); }
+  render() { return this.state.panne ? this.props.repli : this.props.children; }
+}
+function BarreMuscles({ cases, haut }) {
+  return <div style={{ display: "flex", gap: 4 }} aria-hidden="true">{cases.map((c, i) => <div key={i} style={{ flex: 1, height: haut || 12, borderRadius: 3, background: c.couleur }} />)}</div>;
+}
+function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRoutines, onStartSession }) {
+  const { CE, pret, r, decisions, setDecisions } = useCoachAccueil(sessions, routines, fatigue);
+  const [message, setMessage] = useState(null), [voirSuivi, setVoirSuivi] = useState(false);
+  if (pret && !r) return <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />;
+  const maintenant = Date.now(), res = r && r.res, G = res && res.global, A = G ? actionsCoach(res, decisions) : null, S = G ? syntheseMuscles(G.muscles) : null, E = G ? enteteAccueil(G, A) : null;
+  const appliquer = x => { if (x.routines) setRoutines(x.routines); if (x.decisions) setDecisions(x.decisions); setMessage({ ok: x.ok, texte: x.texte }); };
+  const decider = (p, statut) => { if (pret) appliquer(decisionCoach(CE, p, statut, routines, new Date().toISOString())); };
+  const annuler = id => { if (pret) appliquer(annulerDecisionCoach(CE, id, new Date().toISOString())); };
+  const suivante = prochaineRoutine(routines, sessions), nom = nomRoutine(suivante), sem = resumeSemaine(sessions, maintenant), fat = fatigueAffichage(fatigue), serie = joursAffilee(sessions, maintenant);
+  const minutes = (() => { try { const d = suivante && CE.dureeProgramme(routines).seances.find(x => String(x.routineId) === String(suivante.id)); return d ? d.minutes : null; } catch (e) { return null; } })();
+  const enCours = currentSets && Array.isArray(currentSets.exercises) ? currentSets : null, faites = enCours ? enCours.exercises.reduce((a, e) => a + (e.sets || []).filter(z => z.done).length, 0) : 0;
+  const demarrer = () => { if (enCours) setTab("session"); else if (suivante) onStartSession(suivante); else setTab("routines"); };
+  const diagsV4 = res && res.v4 ? res.v4.exercices : [], bilanV4 = x => { const g = diagsV4.find(y => y.exercice === x.exercice), b = g && g.bilan && g.bilan.resultat; return b ? (b.statut === "reussie" ? "bilan : réussie" : b.statut === "a_revoir" ? "bilan : à revoir" : "suivi : " + b.seances + "/2 séances") : ""; };
+  const autresSuivis = A ? A.suivi.filter(x => x !== A.essai && A.aAnnuler.indexOf(x) < 0) : [], nSuivi = A ? autresSuivis.length + A.decisionsV4.length : 0;
+  const rien = A && !A.programme && !A.charges.length && !A.aAnnuler.length && !A.essai && ["programme_ok", "surveiller"].indexOf(G.statut) >= 0;
+  const debut28 = new Date(maintenant - 28 * 86400000).toISOString().slice(0, 10), recentes = sessions.filter(s => s.date >= debut28), series28 = recentes.flatMap(s => (s.exercises || []).flatMap(e => estActivation(e) ? [] : (e.sets || []).filter(z => z.reps)));
+  const ligneSuivi = (x, titre, texte) => (
+    <div key={x.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "10px 0", borderTop: "1px solid #2b2320" }}>
+      <div style={{ flex: 1, fontSize: 13, color: "#c9bfba" }}>Accepté le {fmtDate(String(x.le).slice(0, 10))} : <b style={{ color: "#f4efec" }}>{titre}</b>{texte ? " · " + texte : ""}</div>
+      <button disabled={!pret} onClick={() => annuler(x.id)} style={{ ...AC.refuser, minHeight: 40, fontSize: 13, padding: "0 12px" }}>Annuler</button>
+    </div>);
+  const phrases = ["Régularité bat perfection", "Chaque séance tracée est une victoire", "Le bison avance toujours", "Ton corps se souvient de chaque effort", "Les champions se construisent dans les détails", "La discipline, la force de demain", "Pas d'excuses. Des résultats.", "Force et endurance, une question d'habitudes."];
+  return (
+    <div className="ac-ecran" style={{ background: "#080808", color: "#f4efec", fontSize: 14, lineHeight: 1.45, paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 150px)" }}>
+      {STYLE_AC}
+      <div style={{ position: "relative", height: 210, overflow: "hidden" }}>
+        <img src={window.HERO_TRAINING_SRC} alt="" style={{ position: "absolute", left: "-6%", top: -12, width: "112%", height: 327, objectFit: "cover", objectPosition: "top" }} />
+        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg,rgba(8,8,8,0) 40%,#080808 86%)" }} />
+        <div style={{ position: "absolute", left: 18, top: 14, fontSize: 12, color: "#d8cdc8" }}>{new Date(maintenant).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}</div>
+      </div>
+      <div style={{ padding: "0 18px", marginTop: -40, position: "relative" }}>
+        <div style={{ fontSize: 12, fontWeight: 700, color: "#d9a75c" }}>Analyse du coach</div>
+        <h1 style={{ margin: "6px 0 0", fontSize: 30, lineHeight: 1.1, fontWeight: 900, letterSpacing: "-.02em" }}>{E ? E.titre : "J'analyse tes séances…"}</h1>
+        <p style={{ margin: "8px 0 0", fontSize: 15, color: "#c9bfba" }}>{E ? E.texte : "Un instant."}</p>
+        {message && <div role="status" style={{ marginTop: 12, fontSize: 13, color: message.ok ? "#4CAF50" : "#FFC107" }}>{message.texte}</div>}
+        {enCours && (
+          <button onClick={() => setTab("session")} style={{ ...AC.carte, width: "100%", marginTop: 16, textAlign: "left", color: "#f4efec", cursor: "pointer", borderColor: "#4CAF50" }}>
+            <div style={{ fontSize: 15, fontWeight: 800 }}>Séance en cours : {enCours.routineName || "séance"}</div>
+            <div style={{ fontSize: 13, color: "#c9bfba" }}>{pluriel1(faites, "série")} {faites > 1 ? "validées" : "validée"}. Touche pour reprendre.</div>
+          </button>)}
+
+        {A && A.programme && (
+          <div style={{ marginTop: 18, borderRadius: 16, background: "#1c0f0b", border: "1px solid #a4461f", padding: 18 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: "#ffb08a" }}>Programme{A.charges.length ? ", à valider en premier" : ", à valider"}</div>
+            <h2 style={{ margin: "4px 0 0", fontSize: 21, lineHeight: 1.2, fontWeight: 900 }}>{A.programme.titre}</h2>
+            <p style={{ margin: "12px 0 0", color: "#d8cdc8" }}>{A.programme.raison}</p>
+            {A.programme.duree && <p style={{ margin: "8px 0 0", fontSize: 13, color: "#c9bfba" }}>{A.programme.duree.texte}</p>}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 16 }}>
+              <button disabled={!pret} onClick={() => decider(A.programme, "refusee")} style={AC.refuser}>Refuser</button>
+              <button disabled={!pret} onClick={() => decider(A.programme, "acceptee")} style={{ ...AC.refuser, border: "none", background: "#4CAF50", color: "#06210d", fontWeight: 900 }}>Accepter</button>
+            </div>
+          </div>)}
+        {A && A.aAnnuler.length > 0 && (
+          <div style={{ ...AC.carte, marginTop: 14, borderColor: "#FFC107" }}>
+            <div style={{ fontSize: 16, fontWeight: 800 }}>Je te conseille d'annuler</div>
+            <div style={{ height: 8 }} />{A.aAnnuler.map(x => ligneSuivi(x, x.titre, x.texte))}
+          </div>)}
+        {A && A.essai && A.aAnnuler.indexOf(A.essai) < 0 && (
+          <div style={{ ...AC.carte, marginTop: 18 }}>
+            <div style={{ fontSize: 15, fontWeight: 800 }}>{A.essai.titre}</div>
+            <div style={{ fontSize: 13, color: "#b3a8a3", marginTop: 2 }}>Accepté le {fmtDate(String(A.essai.le).slice(0, 10))}. {G.detail}</div>
+            <div style={{ fontSize: 13, color: "#c9bfba", marginTop: 6 }}>{String(A.essai.texte).charAt(0).toUpperCase() + String(A.essai.texte).slice(1)}.</div>
+            <button disabled={!pret} onClick={() => annuler(A.essai.id)} style={{ ...AC.refuser, minHeight: 44, marginTop: 12, padding: "0 18px", fontSize: 14 }}>Annuler ce changement</button>
+          </div>)}
+        {A && A.charges.length > 0 && (
+          <div style={{ ...AC.carte, marginTop: 14, paddingBottom: 2 }}>
+            <h2 style={{ margin: "0 0 12px", fontSize: 16, fontWeight: 800 }}>Charges à valider ({A.charges.length})</h2>
+            {A.charges.map(p => (
+              <div key={p.id} style={{ padding: "14px 0", borderTop: "1px solid #2b2320" }}>
+                <div style={{ fontSize: 15, fontWeight: 800 }}>{p.cible && p.cible.exercice}</div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: "#ff8a4d" }}>{p.titre}</div>
+                <div style={{ fontSize: 13, color: "#c9bfba", marginTop: 2 }}>{p.raison}</div>
+                {p.duree && p.duree.texte && <div style={{ fontSize: 12, color: "#b3a8a3", marginTop: 2 }}>{p.duree.texte}</div>}
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+                  <button disabled={!pret} onClick={() => decider(p, "refusee")} style={{ ...AC.refuser, minHeight: 44, fontSize: 14 }}>Refuser</button>
+                  <button disabled={!pret} onClick={() => decider(p, "acceptee")} style={{ ...AC.refuser, minHeight: 44, fontSize: 14, border: "1px solid #4CAF50", background: "#1f3a1f", color: "#cfe9cf", fontWeight: 800 }}>Accepter</button>
+                </div>
+              </div>))}
+          </div>)}
+        {G && ["effort", "fatigue"].indexOf(G.statut) >= 0 && (
+          <div style={{ ...AC.carte, marginTop: 14, borderColor: G.statut === "fatigue" ? "#e74c3c" : "#FFC107" }}>
+            <div style={{ fontSize: 15, fontWeight: 800 }}>À faire à tes prochaines séances</div>
+            <div style={{ fontSize: 13, color: "#c9bfba", marginTop: 4 }}>{G.detail}</div>
+          </div>)}
+        {G && G.statut === "donnees_insuffisantes" && (
+          <div style={{ ...AC.carte, marginTop: 18 }}>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Ce dont j'ai besoin</h2>
+            {[["Séances notées sur 28 jours", String(recentes.length)], ["RIR choisi", series28.filter(z => z.rirSaisi === true).length + " séries sur " + series28.length]].map(l => <div key={l[0]} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginTop: 8 }}><span>{l[0]}</span><span style={{ color: "#c9bfba" }}>{l[1]}</span></div>)}
+            <p style={{ margin: "12px 0 0", fontSize: 13, color: "#c9bfba" }}>Refais les mêmes exercices dans la même fourchette et choisis ton RIR à chaque série. Je donne un avis dès que je peux comparer, jamais avant.</p>
+          </div>)}
+        {rien && (
+          <div style={{ ...AC.carte, marginTop: 18, padding: "14px 16px", display: "flex", gap: 12, alignItems: "center" }}>
+            <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true" style={{ flexShrink: 0 }}><circle cx="15" cy="15" r="14" fill="none" stroke="#4CAF50" strokeWidth="2" /><path d="M9 15.5l4 4 8-9" fill="none" stroke="#4CAF50" strokeWidth="2.5" /></svg>
+            <div><div style={{ fontSize: 15, fontWeight: 800 }}>Aucune action nécessaire</div><div style={{ fontSize: 13, color: "#c9bfba" }}>Rien à valider, aucun changement à l'essai.</div></div>
+          </div>)}
+        {nSuivi > 0 && (
+          <div style={{ ...AC.carte, marginTop: 14, padding: "4px 16px" }}>
+            <button onClick={() => setVoirSuivi(!voirSuivi)} aria-expanded={voirSuivi} style={{ ...AC.lien, width: "100%", padding: "8px 0" }}>{voirSuivi ? "▾" : "▸"} Décisions acceptées ({nSuivi})</button>
+            {voirSuivi && autresSuivis.map(x => ligneSuivi(x, x.titre, x.texte))}
+            {voirSuivi && A.decisionsV4.map(x => ligneSuivi(x, (x.exercice ? x.exercice + ", " : "") + (x.titre ? minuscule1(x.titre) : "charge"), bilanV4(x)))}
+          </div>)}
+
+        {S && (
+          <div style={{ ...AC.carte, marginTop: 14 }}>
+            <h2 style={{ margin: "0 0 14px", fontSize: 16, fontWeight: 800 }}>État musculaire</h2>
+            <BarreMuscles cases={S.barre} />
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, marginTop: 14 }}>
+              {CATEGORIES_MUSCLES.filter(c => c.id !== "lent").map(c => <div key={c.id}><div style={{ fontSize: 26, lineHeight: 1.1, fontWeight: 900, color: c.texte || c.couleur }}>{S.par[c.id].length}</div><div style={{ fontSize: 12, color: "#b3a8a3", marginTop: 2 }}>{c.label}</div></div>)}
+            </div>
+            {S.par.lent.length > 0 && <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontWeight: 700 }}><i style={{ width: 12, height: 12, borderRadius: 3, flexShrink: 0, background: CATEGORIES_MUSCLES[1].couleur }} /><span>{S.par.lent.length} {S.par.lent.length > 1 ? "muscles progressent" : "muscle progresse"} lentement : {listeTexte(S.par.lent.map(m => minuscule1(m.libelle)))}</span></div>}
+            <p style={{ margin: "12px 0 0", fontSize: 13, color: "#c9bfba" }}>
+              {S.par.difficulte.length > 0 ? "En difficulté : " + listeTexte(S.par.difficulte.map(m => minuscule1(m.libelle) + " (" + m.texteVerdict + ")")) + ". " : ""}
+              {S.par.surveiller.length > 0 ? "À surveiller : " + listeTexte(S.par.surveiller.map(m => minuscule1(m.libelle))) + ". " : ""}
+              {S.reguliers.length > 0 ? "Les plus réguliers : " + listeTexte(S.reguliers.map(m => minuscule1(m.libelle))) + ". " : ""}
+              {r.bilan && r.bilan.fiables > 0 ? "Sur 14 jours, " + r.bilan.progression + (r.bilan.fiables > 1 ? " comparaisons" : " comparaison") + " sur " + r.bilan.fiables + (r.bilan.progression > 1 ? " sont en progrès." : " est en progrès.") : G.statut === "donnees_insuffisantes" ? "Je donne un verdict dès que je peux comparer." : ""}
+            </p>
+            <button onClick={() => setTab("muscles")} style={{ ...AC.bouton, width: "100%", marginTop: 14, borderColor: "#5a2b1c", color: "#ffb08a" }}>Voir mon état musculaire</button>
+          </div>)}
+
+        <div style={{ marginTop: 14, borderRadius: 14, background: "#1c0f0b", border: "1px solid #5a2b1c", padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13, color: "#e8b79f" }}>{suivante ? "Prochaine séance" : "Aucune routine"}</div>
+            <div style={{ fontSize: 21, lineHeight: 1.2, fontWeight: 900, overflowWrap: "anywhere" }}>{suivante ? nom.court : "Crée ou charge ton programme"}</div>
+            {suivante && <div style={{ fontSize: 13, color: "#c9bfba" }}>{pluriel1(suivante.exercises.length, "exercice")}{minutes ? ", environ " + minutes + " min" : ""}</div>}
+          </div>
+          <button onClick={() => setTab("routines")} style={{ ...AC.bouton, minHeight: 44, padding: "0 14px", background: "transparent", borderColor: "#5a2b1c", color: "#ffb08a" }}>Routines</button>
+        </div>
+        <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+          {[[String(sem.seances), sem.seances > 1 ? "séances, 7 j" : "séance, 7 j"], [tonnageTexte(sem.tonnage), "soulevées, 7 j"], [fat.scoreCourt, "fatigue"]].map(x => <div key={x[1]} style={{ ...AC.carte, flex: 1, borderRadius: 12, padding: "10px 12px" }}><div style={{ fontSize: x[0].length > 6 ? 15 : 18, lineHeight: 1.45, fontWeight: 900 }}>{x[0]}</div><div style={{ fontSize: 12, color: "#b3a8a3" }}>{x[1]}</div></div>)}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
+          {[["Bilan et cycle", "bilan"], ["Fatigue", "sns"], ["Historique", "session"], ["Suppléments", "supps"]].map(x => <button key={x[0]} onClick={() => setTab(x[1])} style={{ ...AC.bouton, textAlign: "left", padding: "0 14px" }}>{x[0]}</button>)}
+        </div>
+        <p style={{ margin: "16px 0 0", fontSize: 13, color: "#a39a96" }}>{serie > 0 ? pluriel1(serie, "jour") + " d'entraînement d'affilée. " : ""}{phrases[new Date(maintenant).getDate() % phrases.length]}</p>
+      </div>
+      <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, boxSizing: "border-box", zIndex: 40, background: "#0b0908", borderTop: "1px solid #2b2320", padding: "10px 14px env(safe-area-inset-bottom, 0px)" }}>
+        <button onClick={demarrer} style={{ width: "100%", minHeight: 52, border: "none", borderRadius: 14, background: "linear-gradient(135deg,#ff6600,#e63200)", color: "#140500", fontSize: 17, fontWeight: 900, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 12px" }}>{enCours ? "Reprendre la séance" : suivante ? "Démarrer " + nom.court : "Choisir une routine"}</button>
+        <nav style={{ display: "grid", gridTemplateColumns: "repeat(5,minmax(0,1fr))" }}>
+          {[["Accueil", "home"], ["Routines", "routines"], ["Séance", "session"], ["Progrès", "progress"], ["Bilan", "bilan"]].map(x => <button key={x[1]} onClick={() => setTab(x[1])} aria-current={x[1] === "home" ? "page" : undefined} style={{ minHeight: 48, border: "none", background: "transparent", padding: 0, fontSize: 12, fontWeight: 700, color: x[1] === "home" ? "#ff8a4d" : "#b3a8a3", cursor: "pointer" }}>{x[0]}</button>)}
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+// Detail lisible d'un muscle : memes chiffres que « Etat de tes muscles » (moteur), avec leur periode exacte.
+function texteCompteMuscle(m) {
+  const c = m.compte; if (!c || !c.total || categorieMuscle(m.verdict).id === "sans") return "";
+  return pluriel1(c.progressions, "progrès").replace("progrèss", "progrès") + " sur " + pluriel1(c.total, "comparaison") + " en " + m.fenetre + " jours" + (c.stables ? ", " + pluriel1(c.stables, "stable") : "") + (c.baisses ? ", " + c.baisses + " en baisse" : "") + ".";
+}
+function texteVolumeMuscle(m) {
+  if (m.verdict === "non_travaille") return "Aucune série sur 28 jours.";
+  const mot = (x, un, des) => nombre1(x) + " " + (x >= 2 ? des : un), d = m.direct > 0 ? mot(m.direct, "série directe", "séries directes") : "", i = m.indirect > 0 ? (d ? mot(m.indirect, "indirecte", "indirectes") : mot(m.indirect, "série indirecte", "séries indirectes")) : "";
+  if (!m.direct) return i + " par semaine, aucune en direct.";
+  return [d, i].filter(Boolean).join(" et ") + " par semaine, " + nombre1(m.frequence) + " fois" + (m.stimulation === "surcharge" ? (m.volumeEnHausse ? ". Volume en hausse." : ". Au-dessus de ta référence.") : m.stimulation === "sous_stimule" ? ". Sous ta référence." : ".");
+}
+const ETATS_EXERCICE = { progression: ["progresse", "#4CAF50"], progression_rapide: ["progresse vite", "#4CAF50"], stagnation: ["stagne", "#e74c3c"], regression: ["régresse", "#e74c3c"], baisse_a_confirmer: ["baisse à confirmer", "#FFC107"], plafond: ["haut de fourchette", "#FFC107"], donnees_insuffisantes: ["trop tôt pour juger", "#aaa"], aucune_seance: ["pas encore fait", "#aaa"], pas_recent: ["pas fait récemment", "#aaa"] };
+// Dernieres seances d'un exercice dans sa fourchette actuelle : charge maximale et repetitions totales reellement notees.
+function courbeExercice(CE, seances, e) {
+  const f = e.fourchette && e.fourchette.texte; if (!f || e.mode === "duree") return [];
+  return CE.historiqueExercice(seances, e.exercice).filter(h => h.fourchette && h.fourchette.texte === f).slice(-6).map(h => { const x = CE.mesuresSeance(h.series); return { date: h.date, charge: x.chargeMax, reps: x.repsTotal, moyenne: x.seriesValides ? Math.round(x.repsTotal / x.seriesValides * 10) / 10 : 0, series: x.seriesValides }; }).filter(x => x.reps > 0);
+}
+function memeNombreDeSeries(points) { return points.every(p => p.series === points[0].series); }
+function CourbeReps({ points }) {
+  // Nombre de series different d'une seance a l'autre : moyenne par serie, sinon une serie de moins ressemblerait a une baisse.
+  const n = points.length, v = points.map(p => memeNombreDeSeries(points) ? p.reps : p.moyenne), min = Math.min(...v), max = Math.max(...v), x = i => 22 + i * (281 / (n - 1)), y = r => 92 - (max === min ? 33 : (r - min) / (max - min) * 66);
+  return (
+    <svg viewBox="0 0 325 132" style={{ width: "100%", display: "block", marginTop: 10 }} role="img" aria-label={"Répétitions : " + v.join(", ")}>
+      <path d={"M" + points.map((p, i) => x(i).toFixed(1) + "," + y(v[i]).toFixed(1)).join(" L")} fill="none" stroke="#4CAF50" strokeWidth="3" />
+      {points.map((p, i) => <g key={i}><circle cx={x(i)} cy={y(v[i])} r="5" fill="#4CAF50" /><text x={x(i)} y={y(v[i]) - 12} fill="#f4efec" fontSize="13" fontWeight="700" textAnchor="middle">{nombre1(v[i])}</text><text x={x(i)} y="122" fill="#b3a8a3" fontSize="12" textAnchor="middle">{fmtDate(p.date)}</text></g>)}
+    </svg>);
+}
+function DetailMuscle({ CE, m, res, seances, sessions }) {
+  const c = categorieMuscle(m.verdict), R = m.reference, total = m.direct + m.indirect, max = R ? Math.max(total, R.totalMax) * 1.25 : 0, exos = res.exercices.filter(e => e.muscle === m.muscle);
+  const principal = exos.filter(e => e.etat === "progression").concat(exos).map(e => ({ e: e, pts: courbeExercice(CE, seances, e) })).find(x => x.pts.length >= 3), meme = principal && principal.pts.every(p => p.charge === principal.pts[0].charge);
+  const recup = (() => { try { const x = recupSollicitations(sessions, null, Date.now()); return x && x.groupes[m.muscle] && x.groupes[m.muscle].derniere; } catch (e) { return null; } })();
+  return (
+    <section style={{ marginTop: 22 }}>
+      <h2 style={{ margin: 0, fontSize: 28, fontWeight: 900, letterSpacing: "-.02em" }}>{m.libelle}</h2>
+      <div style={{ fontSize: 17, fontWeight: 800, color: c.texte || c.couleur }}>{m.texteVerdict.charAt(0).toUpperCase() + m.texteVerdict.slice(1)}{m.retard ? ", en retard" : ""}</div>
+      {texteCompteMuscle(m) && <p style={{ margin: "8px 0 0", color: "#d8cdc8" }}>{texteCompteMuscle(m)}</p>}
+      <div style={{ ...AC.carte, marginTop: 14 }}>
+        <div style={{ fontSize: 13, color: "#b3a8a3" }}>Volume par semaine</div>
+        <div><span style={{ fontSize: 28, fontWeight: 900 }}>{nombre1(total)}</span> <span style={{ color: "#c9bfba" }}>séries</span></div>
+        <div style={{ fontSize: 13, color: "#c9bfba" }}>{texteVolumeMuscle(m)}</div>
+        {R && <div style={{ position: "relative", height: 12, borderRadius: 6, background: "#2f2927", marginTop: 16 }} aria-hidden="true"><div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: total / max * 100 + "%", borderRadius: 6, background: "#4CAF50" }} /><div style={{ position: "absolute", left: R.totalMax / max * 100 + "%", top: -5, width: 2, height: 22, background: "#f4efec" }} /></div>}
+        {R && <p style={{ margin: "12px 0 0", fontSize: 13, color: "#c9bfba" }}>Repère blanc : {nombre1(R.totalMax)} séries, ton maximum pendant {R.periodes > 1 ? "les " + R.periodes + " périodes" : "la période"} de 4 semaines où ce muscle progressait.</p>}
+      </div>
+      {principal && (
+        <div style={{ ...AC.carte, marginTop: 10 }}>
+          <div style={{ fontSize: 15, fontWeight: 800 }}>{principal.e.exercice}</div>
+          {meme && principal.pts.length >= 2 ? <><div style={{ fontSize: 13, color: "#b3a8a3" }}>{memeNombreDeSeries(principal.pts) ? "Répétitions totales par séance" : "Répétitions moyennes par série"}{principal.pts[0].charge > 0 ? ", toujours à " + nombre1(principal.pts[0].charge) + " kg" : ""}</div><CourbeReps points={principal.pts} /></>
+            : principal.pts.map(p => <div key={p.date} style={{ display: "flex", justifyContent: "space-between", marginTop: 6 }}><span style={{ color: "#c9bfba" }}>{fmtDate(p.date)}</span><span>{p.charge > 0 ? nombre1(p.charge) + " kg, " : ""}{p.reps} répétitions en {pluriel1(p.series, "série")}</span></div>)}
+        </div>)}
+      {exos.length > 0 && (
+        <div style={{ ...AC.carte, marginTop: 10, paddingTop: 6 }}>
+          {exos.map((e, i) => { const t = ETATS_EXERCICE[e.etat] || ["trop tôt pour juger", "#aaa"]; return <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginTop: 8 }}><span>{e.exercice}{e.fourchette && e.fourchette.texte ? " (" + e.fourchette.texte + ")" : ""}</span><span style={{ color: t[1], textAlign: "right" }}>{t[0]}</span></div>; })}
+        </div>)}
+      {recup && <p style={{ margin: "10px 0 0", fontSize: 13, color: "#c9bfba" }}>Dernière séance : {fmtDate(recup.date)}{recup.routine ? ", " + nomRoutine({ name: recup.routine }).court : ""}.</p>}
+    </section>);
+}
+function EtatMusculaire({ sessions, routines, setRoutines, fatigue, setTab }) {
+  const { CE, pret, r } = useCoachAccueil(sessions, routines, fatigue);
+  const [sexe, setSexe] = useState(tatankaChoisi), [zone, setZone] = useState(null), [detail, setDetail] = useState(null), [ouvert, setOuvert] = useState({}), [alerte, setAlerte] = useState("");
+  const res = r && r.res, G = res && res.global;
+  const seances = React.useMemo(() => { try { return res ? CE.normaliserSeances(sessions || [], Object.assign({ normaliserNom: cleExercice }, optionsMuscles(CE))) : []; } catch (e) { return []; } }, [res]);
+  // Six periodes de 7 jours, meme mesure que le coach (comparaisons fiables seulement).
+  const semaines = React.useMemo(() => { if (!res) return []; const o = Object.assign({ normaliserNom: cleExercice }, optionsMuscles(CE));
+    try { return [5, 4, 3, 2, 1, 0].map(k => { const [a, m, j] = res.aujourdhui.split("-").map(Number), fin = new Date(Date.UTC(a, m - 1, j - k * 7)).toISOString().slice(0, 10), t = { fin: fin, p: 0, s: 0, b: 0 }; Object.values(CE.performanceMuscles(seances, Object.assign({ fin: fin, jours: 7 }, o)).muscles).forEach(x => { if (x.compte) { t.p += x.compte.progression; t.s += x.compte.stable; t.b += x.compte.regression; } }); return t; }); } catch (e) { return []; } }, [seances]);
+  useEffect(() => { window.scrollTo(0, 0); }, [detail]);
+  const page = contenu => <div className="ac-ecran" style={{ background: "#080808", color: "#f4efec", fontSize: 14, lineHeight: 1.45, padding: "8px 18px 110px" }}>{STYLE_AC}{contenu}</div>;
+  const retour = (texte, aller) => <button onClick={aller} style={{ ...AC.lien, fontSize: 15, minHeight: 44, padding: 0 }}>‹ {texte}</button>;
+  if (!pret) return page(<>{retour("Accueil", () => setTab("home"))}<h1 style={{ fontSize: 30, fontWeight: 900, margin: "4px 0" }}>État musculaire</h1><p style={{ color: "#c9bfba" }}>J'analyse tes séances…</p></>);
+  if (!G) return page(<>{retour("Accueil", () => setTab("home"))}<p style={{ color: "#c9bfba" }}>Analyse indisponible pour le moment. Tes données sont intactes.</p></>);
+  const groupes = id => { const z = CARTE_MUSCLES.find(x => x.id === id); return z ? z.groupes.map(g => G.muscles.find(m => m.muscle === g)).filter(Boolean) : []; };
+  if (detail) return page(<>{retour("État musculaire", () => setDetail(null))}{groupes(detail).map(m => <DetailMuscle key={m.muscle} CE={CE} m={m} res={res} seances={seances} sessions={sessions} />)}</>);
+  const S = syntheseMuscles(G.muscles), haut = Math.max(1, ...semaines.map(w => w.p + w.s + w.b)), analyses = res.v4 ? res.v4.exercices.filter(x => x.lecture).sort((a, b) => String(b.date || "").localeCompare(String(a.date || ""))) : [];
+  const choisirSexe = s => { setSexe(s); setAlerte(save(KEYS.tatanka, s) === false ? "Choix non enregistré sur cet appareil." : ""); };
+  const bascule = k => setOuvert(o => ({ ...o, [k]: !o[k] })), toucher = id => setZone(z => z === id ? null : id);
+  const ligne = m => { const c = categorieMuscle(m.verdict); return (
+    <div key={m.muscle} style={{ padding: "12px 0 0" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 15, fontWeight: 800 }}><span>{m.libelle}</span><span style={{ color: c.texte || c.couleur, textAlign: "right" }}>{m.texteVerdict}{m.retard ? ", en retard" : ""}</span></div>
+      <div style={{ fontSize: 13, color: "#c9bfba", marginTop: 2 }}>{texteCompteMuscle(m)} {texteVolumeMuscle(m)}</div>
+    </div>); };
+  return page(<>
+    {retour("Accueil", () => setTab("home"))}
+    <h1 style={{ margin: "4px 0 0", fontSize: 30, fontWeight: 900, letterSpacing: "-.02em" }}>État musculaire</h1>
+    <p style={{ margin: "4px 0 0", fontSize: 13, color: "#b3a8a3" }}>Touche un muscle pour ouvrir son analyse.</p>
+    <div role="group" aria-label="Choix du Tatanka" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginTop: 12, padding: 4, borderRadius: 14, background: "#141414", border: "1px solid #2a2a2a" }}>
+      {[["h", "Homme"], ["f", "Femme"]].map(x => <button key={x[0]} aria-pressed={sexe === x[0]} onClick={() => choisirSexe(x[0])} style={{ minHeight: 44, border: "none", borderRadius: 10, background: sexe === x[0] ? "#ff6600" : "transparent", color: sexe === x[0] ? "#000" : "#c9bfba", fontSize: 14, fontWeight: 800, cursor: "pointer" }}>{x[1]}</button>)}
+    </div>
+    {alerte && <div style={{ fontSize: 12, color: "#FFC107", marginTop: 6 }}>{alerte}</div>}
+    <div style={{ margin: "12px -10px 0" }}>
+      {TATANKAS[sexe] ? <CarteMuscles choix={zone} onChoix={id => setZone(id)} sexe={sexe} />
+        : <div style={{ margin: "0 10px", aspectRatio: "1300 / 1024", borderRadius: 14, background: "#141110", border: "1px dashed #5a4a44", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#c9bfba", padding: 20 }}>Tatanka femme, face et dos : illustration en préparation. Les boutons ci-dessous fonctionnent déjà.</div>}
+    </div>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+      {CARTE_MUSCLES.map(x => <button key={x.id} aria-pressed={zone === x.id} onClick={() => toucher(x.id)} style={{ background: zone === x.id ? "#ff6600" : "#141414", border: "1px solid " + (zone === x.id ? "#ff6600" : "#2a2a2a"), color: zone === x.id ? "#000" : "#999", borderRadius: 20, padding: "10px 13px", fontSize: 12, fontWeight: zone === x.id ? 800 : 700, cursor: "pointer" }}>{x.label}</button>)}
+    </div>
+    {zone && <div style={{ ...AC.carte, marginTop: 14, paddingTop: 4 }}>{groupes(zone).map(ligne)}<button onClick={() => setDetail(zone)} style={AC.lien}>Voir l'analyse complète</button></div>}
+    <button onClick={() => bascule("liste")} aria-expanded={!!ouvert.liste} style={{ ...AC.bouton, width: "100%", marginTop: 14 }}>{ouvert.liste ? "Fermer la liste" : "Voir les " + G.muscles.length + " muscles en liste"}</button>
+    {ouvert.liste && <div style={{ ...AC.carte, marginTop: 10, paddingTop: 4 }}>{G.muscles.map(ligne)}</div>}
+
+    <h2 style={{ ...AC.h2, marginTop: 34 }}>Diagnostic du coach</h2>
+    <div style={{ ...AC.carte, marginTop: 12, padding: "4px 16px" }}>
+      {CATEGORIES_MUSCLES.filter(c => c.id !== "lent" || S.par.lent.length).map((c, i) => { const l = S.par[c.id].slice().sort((a, b) => (b.compte ? b.compte.progressions : 0) - (a.compte ? a.compte.progressions : 0)), tout = ouvert[c.id] || c.id !== "progression", vus = tout ? l : l.slice(0, 3); return (
+        <div key={c.id} style={{ padding: "14px 0", borderTop: i ? "1px solid #2b2320" : "none" }}>
+          <div style={{ fontSize: 15, fontWeight: 800, color: c.texte || c.couleur }}>{c.titre}</div>
+          {!l.length && <div style={{ marginTop: 4, color: "#c9bfba" }}>Aucun muscle.</div>}
+          {vus.map(m => <div key={m.muscle} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginTop: 8 }}><span>{m.libelle}</span><span style={{ color: "#c9bfba", textAlign: "right" }}>{c.id === "progression" && m.compte ? m.compte.progressions + " progrès sur " + m.compte.total : m.texteVerdict}</span></div>)}
+          {l.length > vus.length && <button onClick={() => bascule(c.id)} style={AC.lien}>Voir les {l.length - vus.length} autres muscles</button>}
+        </div>); })}
+    </div>
+    <p style={{ margin: "10px 0 0", fontSize: 12, color: "#a39a96" }}>Je compare le même exercice dans la même fourchette, d'une séance à l'autre, sur 28 jours ou un peu plus si besoin.</p>
+    {semaines.some(w => w.p + w.s + w.b > 0) && (
+      <div style={{ ...AC.carte, marginTop: 14 }}>
+        <h2 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Tes exercices, semaine par semaine</h2>
+        {r.bilan && r.bilan.fiables > 0 && <p style={{ margin: "4px 0 0", fontSize: 13, color: "#b3a8a3" }}>Sur 14 jours : {r.bilan.progression} en progrès, {r.bilan.stable} stables, {r.bilan.regression} en baisse.</p>}
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 10, height: 112, marginTop: 14 }}>
+          {semaines.map(w => { const t = w.p + w.s + w.b; return (
+            <div key={w.fin} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%" }}>
+              <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 4 }}>{t ? w.p + "/" + t : "—"}</div>
+              {[["#e74c3c", w.b], ["#FFC107", w.s], ["#4CAF50", w.p]].filter(x => x[1]).map(x => <div key={x[0]} style={{ width: "100%", height: x[1] / haut * 66, background: x[0], borderRadius: 2, marginTop: 1 }} />)}
+              <div style={{ fontSize: 11, color: "#b3a8a3", marginTop: 6 }}>{fmtDate(w.fin)}</div>
+            </div>); })}
+        </div>
+        <p style={{ margin: "10px 0 0", fontSize: 12, color: "#a39a96" }}>Vert : en progrès. Jaune : stable. Rouge : en baisse. Une semaine basse signifie peu de séances comparables, pas une mauvaise semaine.</p>
+      </div>)}
+    {analyses.length > 0 && <button onClick={() => bascule("exos")} aria-expanded={!!ouvert.exos} style={{ ...AC.bouton, width: "100%", marginTop: 14 }}>{ouvert.exos ? "Fermer l'analyse des exercices" : "Analyse de tes " + analyses.length + " exercices"}</button>}
+    {ouvert.exos && <div style={{ ...AC.carte, marginTop: 10, paddingTop: 4 }}>{analyses.map((x, i) => (
+      <div key={i} style={{ paddingTop: 12, fontSize: 13, color: "#c9bfba" }}>
+        <div style={{ fontWeight: 800, color: "#f4efec" }}>{x.exercice} <span style={{ color: "#a39a96", fontWeight: 400 }}>· {x.fourchette} · {fmtDate(x.date)} · {V4_LIBELLES[x.phase] || x.phase || ""}</span></div>
+        <div style={{ fontFamily: "monospace", fontSize: 11, color: "#a39a96" }}>{x.lecture.series.map(z => z.charge + "×" + z.reps + " RIR " + (z.rir === null ? "?" : z.rir) + "/" + String(z.rirVise).replace(".", ",")).join("  ")}</div>
+        <div>{x.conseil}{x.lecture.mesurable ? " Effort : " + x.lecture.effort + " · évolution : " + (V4_TENDANCES[x.lecture.tendance] || x.lecture.tendance) + "." : ""}{x.enEssai ? " (période d'essai)" : ""}</div>
+      </div>))}</div>}
+  </>);
+}
 const FREQ_OPTIONS = ["Quotidien", "Jours d'entrainement", "Matin", "Soir", "Matin & Soir"];
 const TIMING_OPTIONS = ["Avant seance", "Apres seance", "Au reveil", "Au coucher", "Avec repas", "Indifferent"];
 const OBJECTIF_OPTIONS = ["Force", "Recuperation", "Energie", "Sante generale", "Composition corporelle", "Sommeil"];
@@ -4534,6 +4914,7 @@ function exportData() {
       classementsJournal: load(KEYS.classementsJournal) || { version: 1, entrees: [] },
       coachDecisions: load(KEYS.coachDecisions) || { version: 1, decisions: {} },
       routinesHistorique: load(KEYS.routinesHistorique) || { version: 1, versions: [] },
+      tatanka: tatankaChoisi(),
     };
     // Appel avec une liste de seances (fin de seance non enregistree) : le fichier contient cette liste, derniere seance comprise.
     if (Array.isArray(arguments[0])) data.sessions = arguments[0];
@@ -4591,6 +4972,7 @@ function exportData() {
     if (r.changed.fatigue) { save(KEYS.fatigue, r.fatigue); setFatigue(r.fatigue); }
     if (r.changed.cycle) { save(KEYS.cycle, r.cycle); }
     if (data && Array.isArray(data.customEx)) { data.customEx.forEach(n => { if (typeof n === "string") addCustomExercise(n); }); }
+    if (data && (data.tatanka === "h" || data.tatanka === "f") && !load(KEYS.tatanka)) save(KEYS.tatanka, data.tatanka); // choix deja fait sur cet appareil : garde
     // Decisions du coach et historique du programme : AJOUT seulement, ce qui existe deja sur cet appareil est garde.
     if (data && data.coachDecisions) { const f = fusionnerDecisionsCoach(load(KEYS.coachDecisions), data.coachDecisions); if (f.ajoutes) save(KEYS.coachDecisions, f.valeur); r.summary.decisionsAjoutees = f.ajoutes; }
     if (data && data.routinesHistorique) { const f = fusionnerHistoriqueRoutines(load(KEYS.routinesHistorique), data.routinesHistorique); if (f.ajoutes) save(KEYS.routinesHistorique, f.valeur); r.summary.historiqueAjoute = f.ajoutes; }
@@ -4837,7 +5219,9 @@ function exportData() {
       </div>
 
       <div>
-        {tab === "home"     && <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />}
+        {(tab === "home" || (tab === "muscles" && !accueilCoachActif())) && (() => { const actuel = <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />;
+          return accueilCoachActif() ? <RepliEcran repli={actuel}><AccueilCoach sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} /></RepliEcran> : actuel; })()}
+        {tab === "muscles" && accueilCoachActif() && <RepliEcran repli={<div style={{ padding: 24, color: "#c9bfba" }}>Cette page n'a pas pu s'afficher. Tes données sont intactes. <button onClick={() => setTab("home")} style={AC.lien}>Retour à l'accueil</button></div>}><EtatMusculaire sessions={sessions} routines={routines} setRoutines={setRoutines} fatigue={fatigue} setTab={setTab} /></RepliEcran>}
         {tab === "routines" && <RoutinesTab routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} view={routineView} setView={setRoutineView} editing={routineEditing} setEditing={setRoutineEditing} />}
         {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} setRoutines={setRoutines} fatigue={fatigue} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} exporter={exportData} />}
         {tab === "progress" && (window._isPremium && window._isPremium() ? <ProgressTab sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Indicateurs de progression</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
