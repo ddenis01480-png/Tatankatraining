@@ -3669,7 +3669,7 @@ function CoachPropositions({ sessions, routines, setRoutines, fatigue }) {
           {voirMuscles && G.muscles.filter(m => m.verdict !== "non_travaille").map(m => (
             <div key={"gm-" + m.muscle} style={{ marginTop: 6, fontSize: 11, color: "#aaa", lineHeight: 1.4 }}>
               <span style={{ color: "#ddd", fontWeight: 800 }}>{m.libelle}</span> · {m.texteVerdict}{m.retard ? " (en retard)" : ""}{m.elargi ? " (lu sur " + m.fenetre + " jours)" : ""}
-              <div style={{ fontSize: 10, color: "#777" }}>{String(m.direct).replace(".", ",")} séries directes + {String(m.indirect).replace(".", ",")} indirectes par semaine · {String(m.frequence).replace(".", ",")} fois{m.stimulation === "surcharge" ? " · au-dessus de ta référence" : m.stimulation === "sous_stimule" ? " · sous ta référence" : ""}</div>
+              <div style={{ fontSize: 10, color: "#777" }}>{String(m.direct).replace(".", ",")} séries directes + {String(m.indirect).replace(".", ",")} indirectes par semaine · {String(m.frequence).replace(".", ",")} fois{m.stimulation === "surcharge" ? (m.volumeEnHausse ? " · volume en hausse" : " · au-dessus de ta référence") : m.stimulation === "sous_stimule" ? " · sous ta référence" : ""}</div>
             </div>
           ))}
         </div>
