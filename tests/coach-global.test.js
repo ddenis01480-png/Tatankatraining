@@ -124,6 +124,16 @@ t('jamais de derive : accepter tout, 12 fois de suite, garde le meme total de se
     n++; const x = accepter(r, prog, dec, AUJ + 'T0' + (i % 10) + ':00:00Z'); prog = x.prog; dec = x.dec; const d = CE.dureeProgramme(prog); assert.strictEqual(series(prog), s0); assert.ok(d.totalSecondes <= d0.totalSecondes); d.seances.forEach((z, j) => assert.ok(z.secondes - d0.seances[j].secondes <= 60, z.nom)); }
   assert.ok(n >= 2, 'au moins 2 acceptations testees : ' + n); });
 
+// Correction 4 : une solution qui a echoue n'est pas repetee sur le meme muscle
+const DOS5 = () => avecSeries({ 'Rowing barre': 5, 'Tirage vertical unilatéral': 5, 'Curl barre EZ': 2 }), dosBaisse = o => histoire(Object.assign({ programmeA: n => n > 65 ? avecSeries({ 'Rowing barre': 3, 'Tirage vertical unilatéral': 3 }) : DOS5(), regles: { 'Rowing barre': lent(62), 'Tirage vertical unilatéral': lent(62) } }, o));
+const lent = de => ({ de, faire: (k, i, n, w) => ({ weight: w, reps: Math.max(3, 14 - Math.floor((k + (i % 2)) / 1.6)), rir: 0 }) });
+t('correction 4 : transfert de serie defavorable -> jamais un autre transfert sur ce muscle, meme avec un autre exercice', () => {
+  const m0 = 40, s0 = dosBaisse({ jusqua: m0 }), r0 = go(s0, DOS5(), { options: { maintenant: jourN(m0) } }); assert.strictEqual(r0.proposition && r0.proposition.type, 'transferer_serie', r0.message);
+  const x = accepter(r0, DOS5(), null, jourN(m0) + 'T23:00:00Z'), s1 = dosBaisse({}), sans = go(s1, x.prog), avec = go(s1, x.prog, { donnees: { decisions: x.dec } });
+  assert.ok(['defavorable', 'sans_effet'].includes(avec.suivi[0].bilan.statut), JSON.stringify(avec.suivi[0].bilan)); assert.strictEqual(sans.proposition && sans.proposition.type, 'transferer_serie', 'sans historique, il serait propose : ' + sans.message + sans.detail);
+  assert.ok(!avec.proposition || avec.proposition.type !== 'transferer_serie', avec.message); assert.ok(/n'a pas aidé, je ne le repropose pas/.test(avec.detail) || avec.proposition, avec.detail);
+  const id = Object.keys(x.dec.decisions)[0], an = clone(x.dec); an.decisions[id].annulee = true; an.decisions[id].statut = 'refusee'; an.decisions[id].annuleeLe = jourN(10) + 'T23:00:00Z'; const apres = go(s1, DOS5(), { donnees: { decisions: an } }); assert.ok(!apres.proposition || apres.proposition.type !== 'transferer_serie', 'annule apres un mauvais bilan : ' + apres.message); });
+
 // Annulation
 const cas = () => [go(histoire({ regles: { 'Rowing barre': bloque(42) } })), go(sousVolume())];
 t('annuler : programme strictement identique ; modifications manuelles et exercice deplace respectes', () => { cas().forEach(r => { const x = accepter(r, PROG(), null, AUJ + 'T10:00:00Z'), d = Object.values(x.dec.decisions)[0]; assert.notDeepStrictEqual(x.prog, PROG()); const a = ARB.annuler(CE, x.prog, d); assert.ok(a.ok && a.n > 0); assert.deepStrictEqual(a.routines, PROG());
