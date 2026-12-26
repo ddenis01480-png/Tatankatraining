@@ -1252,6 +1252,7 @@
     var manquantes = Math.max(0, prevues - valides.length), premierFantome = valides.length;
     var reps = valides.map(function (s) { return s.reps; });
     for (var k = 0; k < manquantes; k++) reps.push(valides[valides.length - 1].reps);
+    if (options.seriesDuProgramme && int(options.seriesPrevues) && reps.length > prevues) reps = reps.slice(0, prevues); // serie retiree du programme : jamais de conseil dessus
     var charge = valides[0].charge, nb = reps.length;
     // 0.11.0 : charge conventionnelle (ex. 1 = poids du corps) : jamais d'increment en kg calcule a partir de cette valeur.
     var conv = marquerConventionnelles(valides, options.exercice).every(function (s) { return !!s.conventionnelle; });
@@ -1798,10 +1799,12 @@
   }
 
   // Nombre de seances faites avec un exercice APRES un instant (ISO) : heure reelle de fin si fiable, sinon le jour (meme jour = apres).
-  function seancesApres(seancesBrutes, nom, fnNom, iso) {
+  // plage (facultatif, texte « 8-12 ») : ne compter que les seances ou l'exercice a ete fait dans CETTE fourchette. Le meme exercice peut
+  // exister deux fois dans le programme (8-12 un jour, 15-20 un autre) : l'autre jour ne « consomme » pas la decision.
+  function seancesApres(seancesBrutes, nom, fnNom, iso, plage) {
     var t = instantChoix(iso); if (!isFinite(t)) return 0; var jour = dateLocale(new Date(t)), n = 0;
     (seancesBrutes || []).forEach(function (s) {
-      if (!s || !((s.exercises || []).some(function (e) { return e && !estActivation(e) && fnNom(e.name) === nom && (e.sets || []).some(function (st) { return normaliserSerie(st).valide; }); }))) return;
+      if (!s || !((s.exercises || []).some(function (e) { return e && !estActivation(e) && fnNom(e.name) === nom && (!plage || !e.repsTarget || texteFourchette(lireFourchette(e.repsTarget)) === plage) && (e.sets || []).some(function (st) { return normaliserSerie(st).valide; }); }))) return;
       var hs = heureSeance(s, NaN), d = dateSeance(s);
       if (hs.fiable ? hs.ms > t : (d && d >= jour)) n++;
     });
@@ -1810,12 +1813,18 @@
 
   function decisionsVides() { return { version: 1, decisions: {} }; }
   function lireDecisions(brut) { var o = decisionsVides(); if (brut && typeof brut === "object" && brut.decisions && typeof brut.decisions === "object") Object.keys(brut.decisions).forEach(function (k) { var d = brut.decisions[k]; if (d && (d.statut === "acceptee" || d.statut === "refusee")) o.decisions[k] = d; }); return o; }
+  // Fourchette dans laquelle une decision acceptee s'essaie : null = toutes (remplacement, series), ou si elle n'est plus au programme.
+  function plageDecision(d, groupes) {
+    var a = d && d.apres, t = !a ? null : d.type === "charge" ? a.retablirFourchette || d.fourchette : d.type === "fourchette" || d.type === "fourchette_temporaire" ? a.fourchette : null; if (!t) return null;
+    t = texteFourchette(lireFourchette(t));
+    return (groupes || []).some(function (g) { return g.nom === d.exercice && texteFourchette(g.fourchette) === t; }) ? t : null;
+  }
   // Une decision ne bloque pas la MEME proposition pour toujours : refusee ou annulee, elle peut revenir apres 3 nouvelles seances ;
   // acceptee, apres les 2 seances d'essai. Elle ne revient que si les seances la justifient encore (regles inchangees).
-  function decisionEncoreValable(d, seancesBrutes, exercices, fnNom) {
+  function decisionEncoreValable(d, seancesBrutes, exercices, fnNom, plage) {
     if (!d) return false;
     var refus = d.statut === "refusee", iso = refus && d.annuleeLe ? d.annuleeLe : d.le;
-    return exercices.some(function (x) { return seancesApres(seancesBrutes, x, fnNom, iso) < (refus ? REGLES.ADAPT_SEANCES_APRES_REFUS : REGLES.ADAPT_SEANCES_APRES_ACCEPTATION); });
+    return exercices.some(function (x) { return seancesApres(seancesBrutes, x, fnNom, iso, refus ? null : plage) < (refus ? REGLES.ADAPT_SEANCES_APRES_REFUS : REGLES.ADAPT_SEANCES_APRES_ACCEPTATION); });
   }
   // Decision de l'utilisateur, gardee comme trace (la fiche recue n'est jamais modifiee). Si la meme proposition est decidee une
   // nouvelle fois, l'ancienne decision est gardee dans « precedentes ».
@@ -1911,7 +1920,7 @@
     var enEssai = {};
     Object.keys(decisions).forEach(function (k) { var d = decisions[k]; if (d.statut !== "acceptee") return;
       [d.exercice, d.apres && d.apres.exercice, d.apres && d.apres.echange && d.apres.echange.exercice, d.apres && d.apres.depuis && d.apres.depuis.exercice].forEach(function (x) {
-        if (x && seancesApres(brutes, x, fnNom, d.le) < REGLES.ADAPT_SEANCES_APRES_ACCEPTATION) enEssai[x] = true; }); });
+        if (x && seancesApres(brutes, x, fnNom, d.le, x === d.exercice ? plageDecision(d, groupes) : null) < REGLES.ADAPT_SEANCES_APRES_ACCEPTATION) enEssai[x] = true; }); });
     var props = [], cibles = {}, etats = [], sansSolution = [], musclesTraites = {};
     var noteFatigue = fat.utilisable ? "Fatigue déclarée cette semaine : " + fat.score + "/" + fat.max + "." : "Fatigue non renseignée cette semaine : seule la performance mesurée est prise en compte.";
     // Verification de duree : la proposition est appliquee a une COPIE du programme, puis comparee au programme actuel.
@@ -1924,7 +1933,7 @@
     var ajouter = function (p) {
       var touchees = [p.cible.exercice].concat(p.apres && p.apres.echange ? [p.apres.echange.exercice] : []).concat(p.apres && p.apres.depuis ? [p.apres.depuis.exercice] : []);
       if (touchees.some(function (x) { return cibles[x] || enEssai[x]; })) return false;
-      if (decisionEncoreValable(decisions[p.id], brutes, touchees, fnNom)) return false; // refus recent ou essai en cours, memes chiffres
+      if (decisionEncoreValable(decisions[p.id], brutes, touchees, fnNom, plageDecision(decisions[p.id], groupes))) return false; // refus recent ou essai en cours, memes chiffres
       // V4 : la prolongation temporaire remplace une hausse de charge impossible ; sa duree est affichee, elle ne la bloque pas.
       if (!verifierDuree(p) && p.type !== "fourchette_temporaire") return false;
       p.statut = "proposee"; touchees.forEach(function (x) { cibles[x] = true; }); props.push(p); if (p.muscle) musclesTraites[p.muscle] = true; return true;
@@ -1935,13 +1944,13 @@
     var occSeriesMax = function (g) { var m = seriesMax(g); return occ(g, function (o) { return o.series === m; }); };
     // Lot 2 : baisse de charge deja acceptee, moins de 3 seances faites depuis -> aucune nouvelle baisse.
     var baisseRecente = function (nom) { return Object.keys(decisions).some(function (k) { var d = decisions[k];
-      return d.statut === "acceptee" && d.exercice === nom && d.avant && d.apres && d.apres.charge > 0 && d.apres.charge < d.avant.charge && seancesApres(brutes, nom, fnNom, d.le) < REGLES.ADAPT_SEANCES_APRES_BAISSE; }); };
+      return d.statut === "acceptee" && d.exercice === nom && d.avant && d.apres && d.apres.charge > 0 && d.apres.charge < d.avant.charge && seancesApres(brutes, nom, fnNom, d.le, plageDecision(d, groupes)) < REGLES.ADAPT_SEANCES_APRES_BAISSE; }); };
     var hists = {}; var histDe = function (n) { return hists[n] = hists[n] || historiqueExercice(seances, n); };
     var stagnants = [], diagsV4 = [];
     var exRoutineDe = function (g) { var o = g.occurrences[0], r = routines.filter(function (x) { return x && String(x.id) === String(o.routineId); })[0]; return r && Array.isArray(r.exercises) ? r.exercises[o.index] : null; };
     var bilanV4De = function (g) {
-      var der = null; Object.keys(decisions).forEach(function (k) { var dd = decisions[k]; if (dd.v4 && dd.statut === "acceptee" && dd.exercice === g.nom && (!der || String(dd.le) > String(der.le))) der = dd; });
-      return der ? { titre: der.titre, le: der.le, resultat: bilanDecisionV4(der, histDe(g.nom), g.fourchette) } : null;
+      var der = null; Object.keys(decisions).forEach(function (k) { var dd = decisions[k]; if (dd.v4 && dd.statut === "acceptee" && dd.exercice === g.nom && [null, texteFourchette(g.fourchette)].indexOf(plageDecision(dd, groupes)) >= 0 && (!der || String(dd.le) > String(der.le))) der = dd; });
+      return der ? { titre: der.titre, le: der.le, resultat: bilanDecisionV4(der, historiqueMemePlage(histDe(g.nom), g.fourchette), g.fourchette) } : null;
     };
     var listeReps = function (h) { return seriesValidesV4(h).map(function (st) { return st.reps; }).join(" / "); };
     var proposerV4 = function (g, muscle, cible, a4) {
@@ -2177,13 +2186,13 @@
       return { ok: true, routines: out, modifiees: [xz.r.id] };
     }
     cibles.forEach(function (x) {
-      if (p.type === "charge") { x.e.chargeCible = p.apres.charge; x.e.chargeCibleLe = le;
+      if (p.type === "charge") { x.e.chargeCible = p.apres.charge; x.e.chargeCibleLe = le; x.e.chargeCiblePlage = texteFourchette(lireFourchette(p.apres.retablirFourchette || (p.type === "charge" ? p.cible.fourchette : p.apres.fourchette)));
         if (p.apres.retablirFourchette) { x.e.repsTarget = p.apres.retablirFourchette; delete x.e.fourchetteOrigine; delete x.e.chargeSuivanteV4; } }
       else if (p.type === "fourchette_temporaire") { x.e.repsTarget = p.apres.fourchette; x.e.fourchetteOrigine = p.apres.origine; x.e.chargeSuivanteV4 = p.apres.chargeSuivante;
-        if (p.apres.charge !== p.avant.charge) { x.e.chargeCible = p.apres.charge; x.e.chargeCibleLe = le; } else { delete x.e.chargeCible; delete x.e.chargeCibleLe; } }
+        if (p.apres.charge !== p.avant.charge) { x.e.chargeCible = p.apres.charge; x.e.chargeCibleLe = le; x.e.chargeCiblePlage = texteFourchette(lireFourchette(p.apres.retablirFourchette || (p.type === "charge" ? p.cible.fourchette : p.apres.fourchette))); } else { delete x.e.chargeCible; delete x.e.chargeCibleLe; delete x.e.chargeCiblePlage; } }
       else if (p.type === "series") x.e.sets = p.apres.series;
-      else if (p.type === "fourchette") { x.e.repsTarget = p.apres.fourchette; delete x.e.chargeCible; delete x.e.chargeCibleLe; }
-      else if (p.type === "remplacer_exercice") { x.e.name = p.apres.exercice; delete x.e.chargeCible; delete x.e.chargeCibleLe; }
+      else if (p.type === "fourchette") { x.e.repsTarget = p.apres.fourchette; delete x.e.chargeCible; delete x.e.chargeCibleLe; delete x.e.chargeCiblePlage; }
+      else if (p.type === "remplacer_exercice") { x.e.name = p.apres.exercice; delete x.e.chargeCible; delete x.e.chargeCibleLe; delete x.e.chargeCiblePlage; }
       if (modifiees.indexOf(x.r.id) === -1) modifiees.push(x.r.id);
     });
     if (["charge", "series", "fourchette", "remplacer_exercice", "fourchette_temporaire"].indexOf(p.type) === -1) return { ok: false, raison: "proposition_invalide" };
@@ -2195,7 +2204,9 @@
   function chargeCibleActive(exRoutine, sessions, options) {
     var c = exRoutine ? num(exRoutine.chargeCible) : null; if (!(c > 0) || !exRoutine.chargeCibleLe) return null;
     var fnNom = options && typeof options.normaliserNom === "function" ? options.normaliserNom : nomParDefaut;
-    return seancesApres(sessions, fnNom(exRoutine.name), fnNom, exRoutine.chargeCibleLe) === 0 ? c : null;
+    // chargeCiblePlage : fourchette ou la charge a ete acceptee. Fourchette changee depuis = charge plus valable. Ancienne decision sans plage : regle d'avant.
+    var pl = exRoutine.chargeCiblePlage || null; if (pl && texteFourchette(lireFourchette(exRoutine.repsTarget || REGLES.FOURCHETTE_DEFAUT)) !== pl) return null;
+    return seancesApres(sessions, fnNom(exRoutine.name), fnNom, exRoutine.chargeCibleLe, pl) === 0 ? c : null;
   }
 
 
@@ -2483,7 +2494,7 @@
     fatiguePourAdaptation: fatiguePourAdaptation, propositionsAdaptation: propositionsAdaptation, appliquerProposition: appliquerProposition, chargeCibleActive: chargeCibleActive,
     DUREE: DUREE, dureeExercice: dureeExercice, dureeRoutine: dureeRoutine, dureeProgramme: dureeProgramme, comparerDurees: comparerDurees,
     // lot 3 : briques lues par l'arbitre (coach-arbitre.js), inchangees
-    exercicesDuProgramme: exercicesDuProgramme, seancesApres: seancesApres, productivite: productivite, nouvelleFourchette: nouvelleFourchette, texteFourchette: texteFourchette, chiffre: chiffre,
+    exercicesDuProgramme: exercicesDuProgramme, seancesApres: seancesApres, plageDecision: plageDecision, productivite: productivite, nouvelleFourchette: nouvelleFourchette, texteFourchette: texteFourchette, chiffre: chiffre,
     decisionsVides: decisionsVides, lireDecisions: lireDecisions, enregistrerDecision: enregistrerDecision,
     V4: V4, rirViseV4: rirViseV4, lectureSeanceV4: lectureSeanceV4, analyseExerciceV4: analyseExerciceV4, baisseV4: baisseV4, chargesConnues: chargesConnues,
     estimationRepsV4: estimationRepsV4, performanceReelleA: performanceReelleA, bilanDecisionV4: bilanDecisionV4, annulerDecision: annulerDecision,

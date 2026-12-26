@@ -1022,7 +1022,7 @@ function getProgressionTip(lastSets, sessions, exName, repsTarget, seriesPrevues
   const CE = coachEngine();
   // Coach V4 (interrupteur DATA) : si la reference vient de la fourchette d'origine (fourchette temporaire), elle est passee au moteur.
   if (CE && typeof _coachV4Actif === "function" && _coachV4Actif()) {
-    const o = { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, exercice: exName, chargeAcceptee: chargeAcceptee };
+    const o = { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, seriesDuProgramme: true, exercice: exName, chargeAcceptee: chargeAcceptee };
     if (Array.isArray(lastSets) && lastSets.length && !coachReferenceSeance(sessions, exName, repsTarget || "8-12").sets.length) o.dernieresSeries = lastSets;
     const c = CE.conseilProgression(coachHistorique(CE, sessions, exName), o);
     // Baisse ou « consolide » : c'est la V4 qui parle. Le conseil +1 repetition reste, et v4Remplace dit quoi afficher (voir la carte d'exercice).
@@ -3599,9 +3599,9 @@ function annulerDecisionCoach(CE, id, le) {
     out = x.routines; n = x.n;
   } else out.forEach(rc => (rc && Array.isArray(rc.exercises) ? rc.exercises : []).forEach(ec => {
     if (!memeNom(ec)) return; const ea = avantDe(rc.id); if (!ea) return;
-    if (ap.charge > 0 && ec.chargeCible === ap.charge && ec.chargeCibleLe === d.le) { remettre(ec, ea, ["chargeCible", "chargeCibleLe"]); n++; }
+    if (ap.charge > 0 && ec.chargeCible === ap.charge && ec.chargeCibleLe === d.le) { remettre(ec, ea, ["chargeCible", "chargeCibleLe", "chargeCiblePlage"]); n++; }
     if (plage && ec.repsTarget === plage && (d.type !== "fourchette_temporaire" || ec.fourchetteOrigine === ap.origine)) { remettre(ec, ea, ["repsTarget", "fourchetteOrigine", "chargeSuivanteV4"]);
-      if (d.type === "fourchette_temporaire" && ec.chargeCible === undefined) remettre(ec, ea, ["chargeCible", "chargeCibleLe"]); n++; }
+      if (d.type === "fourchette_temporaire" && ec.chargeCible === undefined) remettre(ec, ea, ["chargeCible", "chargeCibleLe", "chargeCiblePlage"]); n++; }
   }));
   if (n) {
     if (!_ecrireVerifie(KEYS.routinesHistorique, { version: 1, versions: versions.concat([{ le: le, proposition: id + "|annulation", routines: actuelles }]) })) return echec;

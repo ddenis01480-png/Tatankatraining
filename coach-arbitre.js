@@ -173,7 +173,7 @@
     var muscles = diagnosticMuscles(CE, ctx, base), parM = {}; muscles.forEach(function (m) { parM[m.muscle] = m; });
     var bilan14 = CE.bilanEntrainement(seances, optsM), generale = bilan14.constats.filter(function (c) { return c.type === "baisse_generale"; })[0] || null;
     var fat = base.fatigue, fatigueDeclaree = !!(fat && fat.utilisable && fat.elevee);
-    var apresS = function (nom, iso) { return CE.seancesApres(brutes, nom, fnNom, iso); };
+    var apresS = function (nom, iso, pl) { return CE.seancesApres(brutes, nom, fnNom, iso, pl); };
 
     // Suivi des decisions deja prises
     var suivi = Object.keys(decisions).filter(function (k) { return decisions[k].global; }).map(function (k) { var d = decisions[k];
@@ -194,8 +194,8 @@
     }
 
     // 2. Essai en cours : on attend.
-    var enCours = suivi.filter(function (s) { if (s.statut !== "acceptee") return false; var d = s.decision; return apresS(d.type === "remplacer_exercice" ? d.apres.exercice : d.exercice, d.le) < REGLES.ESSAI_SEANCES; })[0];
-    if (enCours) { var ne = apresS(enCours.type === "remplacer_exercice" ? enCours.decision.apres.exercice : enCours.decision.exercice, enCours.le);
+    var enCours = suivi.filter(function (s) { if (s.statut !== "acceptee") return false; var d = s.decision; return apresS(d.type === "remplacer_exercice" ? d.apres.exercice : d.exercice, d.le, CE.plageDecision(d, ctx.groupes)) < REGLES.ESSAI_SEANCES; })[0];
+    if (enCours) { var ne = apresS(enCours.type === "remplacer_exercice" ? enCours.decision.apres.exercice : enCours.decision.exercice, enCours.le, CE.plageDecision(enCours.decision, ctx.groupes));
       return fin("essai", "Changement en cours d'essai : " + enCours.titre + ".", "Séance " + ne + " sur " + REGLES.ESSAI_SEANCES + " faite. Aucune autre modification d'ici là."); }
 
     // Muscles laisses tranquilles : refus recent, ou changement de volume de moins de 28 jours.
