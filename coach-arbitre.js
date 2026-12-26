@@ -160,6 +160,33 @@
     return out;
   }
 
+  // ── Coherence d'un echange ou d'un remplacement ──
+  var FAMILLES = { "Pectoraux": "push", "Deltoïde ant.": "push", "Deltoïde lat.": "push", "Triceps": "push", "Dos": "pull", "Deltoïde post.": "pull", "Biceps": "pull", "Trapèzes": "pull",
+    "Quadriceps": "legs", "Ischio-jambiers": "legs", "Fessiers": "legs", "Adducteurs": "legs", "Mollets": "legs" }; // abdominaux et lombaires : partout
+  // Push / Pull / Legs : une seance dominee (60 % des series) par une famille n'accepte que cette famille ; une seance mixte (haut du corps,
+  // corps entier) accepte les familles qu'elle travaille deja.
+  function accepteFamille(CE, ctx, routine, muscle) {
+    var f = FAMILLES[muscle], n = {}, total = 0; if (!f) return true;
+    exercicesTravail(CE, [routine]).forEach(function (e) { var x = FAMILLES[ctx.principal(ctx.fnNom(e.name))]; if (x) { n[x] = (n[x] || 0) + entier(e.sets, 3); total += entier(e.sets, 3); } });
+    var dom = Object.keys(n).filter(function (x) { return n[x] / total >= 0.6; })[0]; return dom ? dom === f : !!n[f];
+  }
+  // Jours ou un muscle est travaille en direct deux jours de suite, avec CE programme : d'apres les jours ecrits dans les seances du programme et
+  // d'apres le calendrier reel des 28 derniers jours. null = calendrier inconnu.
+  var SEMAINE = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+  function joursDeSuite(CE, ctx, routines, muscle) {
+    var avec = {}, connu = {}; routines.forEach(function (r) { if (r) avec[String(r.id)] = exercicesTravail(CE, [r]).some(function (e) { return ctx.principal(ctx.fnNom(e.name)) === muscle; }); });
+    var j = [], n = 0; routines.forEach(function (r) { var k = r ? SEMAINE.indexOf(String(r.day || "").trim().toLowerCase()) : -1; if (k >= 0) connu[String(r.id)] = true; if (k >= 0 && avec[String(r.id)]) j[k] = true; });
+    for (var k = 0; k < 7; k++) if (j[k] && j[(k + 1) % 7]) n++;
+    var dates = {}; ctx.brutes.forEach(function (s) { var d = s && s.date ? String(s.date).slice(0, 10) : null, id = s ? String(s.routineId) : ""; if (!d || !(id in avec)) return; var a = CE.joursEntre(d, ctx.aujourdhui); if (a < 0 || a >= 28) return; connu[id] = true; if (avec[id]) dates[d] = true; });
+    var l = Object.keys(dates).sort(); for (var i = 1; i < l.length; i++) if (CE.joursEntre(l[i - 1], l[i]) === 1) n++;
+    return Object.keys(avec).every(function (id) { return !avec[id] || connu[id]; }) ? n : null;
+  }
+  // Meme type de mouvement et meme travail : meme muscle principal, meme categorie (polyarticulaire ou isolation), memes muscles secondaires.
+  function memeMouvement(CE, a, b, options) {
+    var x = CE.classerExercice(a, options), y = CE.classerExercice(b, options), l = function (z) { return z.secondaires.slice().sort().join("|"); };
+    return !!x.principal && !!x.mouvement && x.principal === y.principal && x.mouvement === y.mouvement && l(x) === l(y);
+  }
+
   // ═══ ARBITRE ═══
   // donnees : { sessions, routines, fatigue, decisions } ; options : { maintenant, normaliserNom, classements, base }
   // base : resultat de CE.propositionsAdaptation(..., { v4: true }) (recalcule s'il manque).
@@ -172,7 +199,7 @@
     var brutes = Array.isArray(donnees.sessions) ? donnees.sessions : [], routines = Array.isArray(donnees.routines) ? donnees.routines : [], decisions = CE.lireDecisions(donnees.decisions).decisions;
     var base = options.base || CE.propositionsAdaptation(donnees, { v4: true, maintenant: aujourdhui, normaliserNom: options.normaliserNom, classements: options.classements });
     var seances = CE.normaliserSeances(brutes, options), hists = {}, princ = {}, optsM = { fin: aujourdhui, normaliserNom: options.normaliserNom, classements: options.classements };
-    var ctx = { aujourdhui: aujourdhui, seances: seances, options: options, groupes: CE.exercicesDuProgramme(routines, fnNom), volume: CE.volumeMuscles(seances, optsM),
+    var ctx = { brutes: brutes, fnNom: fnNom, aujourdhui: aujourdhui, seances: seances, options: options, groupes: CE.exercicesDuProgramme(routines, fnNom), volume: CE.volumeMuscles(seances, optsM),
       hist: function (n) { return hists[n] = hists[n] || CE.historiqueExercice(seances, n); }, principal: function (n) { return n in princ ? princ[n] : princ[n] = CE.classerExercice(n, options).principal; } };
     var muscles = diagnosticMuscles(CE, ctx, base), parM = {}; muscles.forEach(function (m) { parM[m.muscle] = m; });
     var bilan14 = CE.bilanEntrainement(seances, optsM), generale = bilan14.constats.filter(function (c) { return c.type === "baisse_generale"; })[0] || null;
@@ -238,7 +265,7 @@
     var remplacer = function (g, m, raison) {
       if (echoue("remplacer_exercice", g.nom)) return null;
       var au = {}; ctx.groupes.forEach(function (x) { au[x.nom] = true; });
-      var act = CE.productivite(ctx.hist(g.nom)), noms = {}; seances.forEach(function (s) { s.exercices.forEach(function (x) { if (!au[x.nom] && ctx.principal(x.nom) === m) noms[x.nom] = true; }); });
+      var act = CE.productivite(ctx.hist(g.nom)), noms = {}; seances.forEach(function (s) { s.exercices.forEach(function (x) { if (!au[x.nom] && ctx.principal(x.nom) === m && memeMouvement(CE, g.nom, x.nom, options)) noms[x.nom] = true; }); });
       var c = Object.keys(noms).map(function (n) { return { nom: n, p: CE.productivite(ctx.hist(n)) }; }).filter(function (x) { return x.p.fiables >= REGLES.BILAN_EXERCICE && x.p.part > (act.part || 0) && !echoue("remplacer_exercice", x.nom); })
         .sort(function (a, b) { return b.p.part - a.p.part || b.p.fiables - a.p.fiables || (a.nom < b.nom ? -1 : 1); });
       for (var i = 0; i < c.length; i++) { var p = valider({ type: "remplacer_exercice", muscle: m, cible: cibleDe(g), avant: { exercice: g.nom }, apres: { exercice: c[i].nom }, titre: "Remplacer " + g.nom + " par " + c[i].nom, mesureAvant: mesureAvant(g),
@@ -257,6 +284,12 @@
           titre: "« " + x.ov.routineNom + " » : " + x.gv.nom + " " + (x.ov.series + 1) + " séries, " + x.gd.nom + " " + (x.od.series - 1) + " séries", raison: raison + " " + texteDonneur(x) }); if (p) return p; }
       return null;
     };
+    // Un echange respecte la logique des seances (Push / Pull / Legs) et ne fait jamais travailler un des deux muscles deux jours de suite.
+    var coherent = function (p, x) {
+      var rt = function (id) { return routines.filter(function (r) { return r && String(r.id) === String(id); })[0]; }, apres = CE.appliquerProposition(routines, p, { normaliserNom: fnNom }).routines;
+      if (!accepteFamille(CE, ctx, rt(x.oy.routineId), p.muscle) || !accepteFamille(CE, ctx, rt(x.o.routineId), x.my)) return false;
+      return [p.muscle, x.my].every(function (m) { var a = joursDeSuite(CE, ctx, routines, m), b = joursDeSuite(CE, ctx, apres, m); return b !== null && (b === 0 || (a !== null && b <= a && m !== p.muscle)); });
+    };
     // Tout le muscle dans une seule seance : un de ses exercices change de seance avec un exercice d'un muscle qui progresse.
     var repartir = function (m, raison) {
       var M = parM[m], gs = groupesDe(m), rs = {}; gs.forEach(function (g) { g.occurrences.forEach(function (o) { rs[String(o.routineId)] = true; }); });
@@ -267,7 +300,7 @@
       for (var i = 0; i < c.length; i++) { var x = c[i], p = valider({ type: "echanger_exercices", muscle: m, muscleDonneur: x.my, cible: cibleDe(x.g, [x.o]), avant: { routineId: x.o.routineId, routineNom: x.o.routineNom }, mesureAvant: mesureAvant(x.g),
         apres: { routineId: x.oy.routineId, routineNom: x.oy.routineNom, echange: { exercice: x.y.nom, fourchette: T(x.y.fourchette), routineId: x.oy.routineId, index: x.oy.index } },
         titre: "Échanger " + x.g.nom + " (« " + x.o.routineNom + " ») et " + x.y.nom + " (« " + x.oy.routineNom + " »)",
-        raison: raison + " Tout son travail est dans une seule séance (" + chiffre(M.frequence) + " fois par semaine, au moins " + chiffre(M.reference.frequenceMin) + " quand il progressait). L'échange le répartit sur deux séances." }); if (p) return p; }
+        raison: raison + " Tout son travail est dans une seule séance (" + chiffre(M.frequence) + " fois par semaine, au moins " + chiffre(M.reference.frequenceMin) + " quand il progressait). L'échange le répartit sur deux séances." }); if (p && coherent(p, x)) return p; }
       return null;
     };
     var refTexte = function (R) { return pluriel(R.periodes, "période") + " de 4 semaines où il progressait"; };

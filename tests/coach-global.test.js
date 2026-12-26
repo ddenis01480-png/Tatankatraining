@@ -15,7 +15,7 @@ const PROG = () => [
 const conforme = (i, n, reps) => Math.max(0, Math.floor(CE.rirViseV4(i + 1, n, reps, '8-12')));
 function histoire(o) {
   o = o || {}; const prog = o.programme || PROG(), out = [], compteur = {}, dep = {}, total = o.jours || 140, dernier = o.jusqua || 0; let id = 1;
-  for (let n = total; n >= dernier; n--) { const c = (total - n) % 7, rang = { 0: 0, 1: 1, 2: 2, 3: 0, 4: 1, 5: 2 }[c]; if (rang === undefined) continue;
+  for (let n = total; n >= dernier; n--) { const c = (total - n) % 7, rang = (o.rangs || { 0: 0, 1: 1, 2: 2, 3: 0, 4: 1, 5: 2 })[c]; if (rang === undefined) continue;
     const r = (o.programmeA ? o.programmeA(n) : prog)[rang];
     out.push({ id: id++, date: jourN(n), routineId: r.id, routineName: r.name, exercises: r.exercises.map(e => { const k = compteur[e.name] = (compteur[e.name] || 0) + 1, R = (o.regles || {})[e.name], actif = R && n <= R.de; if (actif && !(e.name in dep)) dep[e.name] = k;
       const w0 = 40 + (actif ? dep[e.name] : k);
@@ -65,6 +65,23 @@ t('remplacement : exercice deja pratique et meilleur ; jamais un exercice inconn
   const p0 = PROG(); p0[1].exercises[1] = EX('Élévations latérales machine', 3); const s = histoire({ programmeA: n => n > 60 ? p0 : PROG(), regles: TOUT });
   const r = go(s); assert.strictEqual(r.statut, 'proposition', r.message); assert.strictEqual(r.proposition.type, 'remplacer_exercice', r.message); assert.strictEqual(r.proposition.apres.exercice, 'Élévations latérales machine');
   const faits = new Set(s.flatMap(x => x.exercises.map(e => e.name))); assert.ok(faits.has(r.proposition.apres.exercice)); });
+
+t('correction 2 : remplacement seulement par un mouvement du meme type (isolation / polyarticulaire, memes muscles secondaires)', () => {
+  const p0 = PROG(); p0[1].exercises[2] = EX('Développé couché barre', 3); const pecs = { 'Pec deck (Butterfly)': bloque(42), 'Développé couché haltères': bloque(42) };
+  const s = histoire({ programmeA: n => n > 60 ? p0 : PROG(), regles: pecs }), r = go(s); assert.strictEqual(r.statut, 'proposition', r.message); assert.ok(r.proposition.type !== 'remplacer_exercice' || r.proposition.cible.exercice === 'Développé couché haltères', r.message);
+  const q0 = PROG(); q0[0].exercises[0] = EX('Tirage poulie haute prise large', 4); const d = go(histoire({ programmeA: n => n > 60 ? q0 : PROG(), regles: { 'Rowing barre': bloque(42), 'Tirage vertical unilatéral': bloque(42) } }));
+  assert.ok(!d.proposition || d.proposition.type !== 'remplacer_exercice' || d.proposition.cible.exercice === 'Tirage vertical unilatéral', d.message); });
+const PPL = () => [{ id: 1, name: 'PUSH 1', exercises: [EX('Développé couché haltères', 3), EX('Pec deck (Butterfly)', 3), EX('Dips lestés', 3)] }, { id: 2, name: 'PULL', exercises: [EX('Rowing barre', 3), EX('Tirage vertical unilatéral', 3), EX('Curl barre EZ', 3)] },
+  { id: 3, name: 'PUSH 2', exercises: [EX('Développé militaire haltères', 3), EX('Élévations latérales haltères', 3), EX('Extension triceps câble corde', 3)] }];
+const PPLavant = () => { const p = PPL(); const x = p[0].exercises[1]; p[0].exercises[1] = p[2].exercises[1]; p[2].exercises[1] = x; return p; };
+const pecsBloques = { 'Développé couché haltères': bloque(42), 'Pec deck (Butterfly)': bloque(42) }, jouerPPL = (rangs, prog, avant) => go(histoire({ rangs, programmeA: n => n > 42 ? (avant || PPLavant)() : (prog || PPL)(), regles: pecsBloques }), (prog || PPL)());
+t('correction 2 : echange accepte dans la meme famille, jours espaces', () => { const r = jouerPPL({ 0: 0, 2: 1, 4: 2 }); assert.strictEqual(r.proposition && r.proposition.type, 'echanger_exercices', JSON.stringify([r.message, M(r, 'Pectoraux')])); assert.strictEqual(r.proposition.apres.routineNom, 'PUSH 2');
+  const a = CE.appliquerProposition(PPL(), r.proposition, {}); assert.strictEqual(series(a.routines), series(PPL())); });
+t('correction 2 : echange refuse s il fait travailler le meme muscle deux jours de suite (calendrier reel, ou jours ecrits dans le programme)', () => {
+  let r = jouerPPL({ 0: 0, 1: 2, 4: 1 }); assert.ok(!r.proposition || r.proposition.type !== 'echanger_exercices', r.message);
+  const jours = () => { const p = PPL(); p[0].day = 'LUNDI'; p[1].day = 'JEUDI'; p[2].day = 'MARDI'; return p; }; r = jouerPPL({ 0: 0, 2: 1, 4: 2 }, jours); assert.ok(!r.proposition || r.proposition.type !== 'echanger_exercices', r.message); });
+t('correction 2 : jamais un exercice de Push dans une seance Pull', () => { const seul = () => { const p = PPL(); p[2].exercises.forEach(e => { e.sets = 4; }); return p; }, av = () => { const p = seul(), x = p[0].exercises[1]; p[0].exercises[1] = p[1].exercises[2]; p[1].exercises[2] = x; return p; };
+  const r = jouerPPL({ 0: 0, 2: 1, 4: 2 }, seul, av); assert.ok(!r.proposition || r.proposition.type !== 'echanger_exercices', r.message); });
 
 // Test de priorite du plan : plusieurs problemes le meme jour, retires un par un.
 t('priorite : fatigue generale > regression > stagnation la plus ancienne > une mauvaise seance > rien', () => {
