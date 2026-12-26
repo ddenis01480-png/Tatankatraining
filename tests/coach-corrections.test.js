@@ -49,6 +49,13 @@ t('B : fatigue generale -> accueil et seance disent la meme chose, aucune charge
   noms.forEach(x => { const m = ui.conseilFatigueSeance(CE, r, x, '8-12').msg; assert.ok(/garde 40 kg, sans chercher de répétition en plus/.test(m) && !/vise \d+ rep/.test(m), m); });
   assert.strictEqual(ui.conseilFatigueSeance(CE, r, noms[0], '8-12', 42.5), null, 'une charge deja acceptee reste affichee');
 });
+t('B : fatigue, exercice au poids du corps et fenetre de debut de seance -> meme consigne', () => {
+  const pdc = suite([[10, 10, 10], [10, 10, 11]]); pdc.forEach(s => s.exercises.push({ name: 'Mollets debout machine', repsTarget: '30-50', rest: 60, sets: [40, 40, 41].map(q => ({ weight: '1', reps: String(q), done: true })) }));
+  const d = { sessions: pdc, routines: [{ ...rt5[0], exercises: rt5[0].exercises.concat([{ name: 'Mollets debout machine', sets: 3, repsTarget: '30-50', rest: 60 }]) }], fatigue: fiche(5, 3) };
+  const long = suite([[9, 9, 9], [9, 9, 10], [9, 10, 10], [10, 10, 10]]); long.forEach(s => s.exercises.push(pdc[0].exercises[5])); d.sessions = long; d.fatigue = fiche(13, 3);
+  const r = ui.avecCoachGlobal(CE, CE.propositionsAdaptation(d, { v4: true, sansDeplacements: true, maintenant: J(13) }), d), m = ui.conseilFatigueSeance(CE, r, 'Mollets debout machine', '30-50'); assert.ok(m && /garde le poids du corps, sans chercher/.test(m.msg), JSON.stringify(m));
+  assert.ok(/_coachV4Actif\(\) && adaptModal\.fatigue\.statut === "complet" \? "Garde tes charges, sans chercher/.test(SRC));
+});
 t('B : fatigue declaree -> meme consigne partout, aucune hausse proposee', () => {
   const s = suite([[10, 10, 10], [10, 10, 11], [10, 11, 11], [11, 11, 11], [11, 11, 12], [11, 12, 12], [12, 12, 12]]); s.unshift(seance(-10, 42.5, [8, 8, 8]));
   const sans = complet(s, 25), avec = complet(s, 25, fiche(25, 3)); assert.ok(sans.propositions.some(p => p.apres.charge > p.avant.charge), 'hausse attendue sans fatigue'); assert.strictEqual(avec.propositions.length, 0);

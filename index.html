@@ -2743,7 +2743,7 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
 
             <div style={{ background: "#111", borderRadius: 12, padding: "14px 16px", marginBottom: 16 }}>
               <div style={{ fontSize: 10, color: "#ff6600", fontFamily: "monospace", fontWeight: 900, marginBottom: 10 }}>AUCUNE ADAPTATION AUTOMATIQUE</div>
-              <div style={{ fontSize: 11, color: "#ccc", lineHeight: 1.6 }}>{adaptModal.fatigue.note} Fais ta séance normalement et ajuste seulement si tes sensations ou tes performances du jour le demandent.</div>
+              <div style={{ fontSize: 11, color: "#ccc", lineHeight: 1.6 }}>{_coachV4Actif() && adaptModal.fatigue.statut === "complet" ? "Garde tes charges, sans chercher de répétition en plus. Ton programme ne change pas." : <>{adaptModal.fatigue.note} Fais ta séance normalement et ajuste seulement si tes sensations ou tes performances du jour le demandent.</>}</div>
             </div>
 
             <button onClick={() => setAdaptModal(null)} style={{ width: "100%", background: "#ff6600", border: "none", color: "#000", borderRadius: 12, padding: "14px", fontSize: 14, fontWeight: 900, cursor: "pointer", marginBottom: 8 }}>
@@ -3515,7 +3515,7 @@ function avecCoachGlobal(CE, res, donnees) {
     const propositions = res.propositions.filter(p => ARB.TYPES_PROGRAMME.indexOf(p.type) < 0 && remplacees.indexOf(p.cible.exercice) < 0
       && !(g.chargesEnPause && (g.fatigueGenerale || p.type === "fourchette_temporaire" || p.apres.charge > p.avant.charge)));
     // Fatigue : le conseil de chaque exercice (accueil, seance, fin de seance, progression) dit la meme chose que l'accueil.
-    const v4 = g.chargesEnPause && res.v4 ? { ...res.v4, exercices: res.v4.exercices.map(d => d.lecture && d.lecture.n ? { ...d, conseilFatigue: true, conseil: (g.fatigueGenerale ? "Fatigue générale" : "Fatigue élevée déclarée") + " : garde " + CE.chiffre(d.lecture.charge) + " kg, sans chercher de répétition en plus." + (g.fatigueGenerale ? " Arrête chaque série avec 1 à 2 répétitions de plus en réserve." : "") } : d) } : res.v4;
+    const v4 = g.chargesEnPause && res.v4 ? { ...res.v4, exercices: res.v4.exercices.map(d => d.lecture ? { ...d, conseilFatigue: true, conseil: (g.fatigueGenerale ? "Fatigue générale" : "Fatigue élevée déclarée") + " : garde " + (d.lecture.n ? CE.chiffre(d.lecture.charge) + " kg" : "le poids du corps") + ", sans chercher de répétition en plus." + (g.fatigueGenerale ? " Arrête chaque série avec 1 à 2 répétitions de plus en réserve." : "") } : d) } : res.v4;
     return { ...res, v4: v4, propositions: propositions, sansSolution: [], global: g };
   } catch (e) { console.warn("[coach] global", e && e.message); return res; }
 }
