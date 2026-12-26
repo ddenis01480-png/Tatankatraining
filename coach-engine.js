@@ -2255,7 +2255,7 @@
     FOURCHETTE_MAX: 15,     // prolongation temporaire jusqu'a 15 repetitions
     // Vraie stagnation (26/12/2026) : meme charge, meme fourchette, au moins 6 seances sur 5 semaines (toutes les seances de la periode) ; la
     // 2e moitie ne fait pas mieux que la 1re de plus d'un quart de repetition par serie. Une repetition de plus ou de moins d'une seance a l'autre ne change rien.
-    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, PAUSE_GENERALE_JOURS: 10, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_BAISSE_PCT: 0.02,
+    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, PAUSE_GENERALE_JOURS: 10, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_BAISSE_PCT: 0.02, BLOCAGE_ECART: 1.25, BLOCAGE_ECART_PCT: 0.04,
     BAISSE_LENTE_REPS: 1, BAISSE_LENTE_PCT: 0.03, BAISSE_LENTE_REMONTEE: 0.1
   });
   function plafondEntier(x) { return Math.ceil(x - 1e-9); }
@@ -2394,17 +2394,20 @@
     var k = b.reduce(function (a, x) { return Math.min(a, x.series.length); }, max), m = Math.floor(b.length / 2);
     var rirPartout = b.every(function (x) { return x.series.slice(0, k).every(function (st) { return rirUtilisableV4(st) !== null; }); });
     var moy = function (l, rir) { return l.reduce(function (a, x) { return a + x.series.slice(0, k).reduce(function (t, st) { return t + st.reps + (rir ? rirUtilisableV4(st) : 0); }, 0) / k; }, 0) / l.length; };
-    var trois = function (rir) { return { avant: moy(b.slice(0, m), rir), apres: moy(b.slice(-m), rir), debut: moy(b.slice(-m).slice(0, 2), rir), fin: moy(b.slice(-2), rir) }; };
+    var med = function (l, rir) { var v = l.map(function (x) { return moy([x], rir); }).sort(function (p, q) { return p - q; }), q = v.length >> 1; return v.length % 2 ? v[q] : (v[q - 1] + v[q]) / 2; };
+    var ecart = (function () { var t = moy(b, false); return b.reduce(function (a, x) { return Math.max(a, Math.abs(moy([x], false) - t)); }, 0); })();
+    var trois = function (rir) { return { gainMedian: med(b.slice(-m), rir) - med(b.slice(0, m), rir), avant: moy(b.slice(0, m), rir), apres: moy(b.slice(-m), rir), debut: moy(b.slice(-m).slice(0, 2), rir), fin: moy(b.slice(-2), rir) }; };
     // Debut reel du plateau : seances plus anciennes, meme charge, au meme niveau a 1 repetition par serie pres (sert a dater, pas a juger).
     var mb = moy(b, false), d0 = i, plus = 0; while (d0 > 0 && suivie(d0)) {
       var sv = seriesValidesV4(h[d0 - 1]).filter(function (st) { return st.charge === c; }); if (sv.length < k || Math.abs(moy([{ series: sv }], false) - mb) > 1) break; d0--; plus++; }
-    return { seances: b.length, depuis: b[0].date, plateau: { depuis: plus ? h[d0].date : b[0].date, seances: b.length + plus }, charge: c, bas: f.min, reps: trois(false), capacite: rirPartout ? trois(true) : null };
+    return { seances: b.length, depuis: b[0].date, plateau: { depuis: plus ? h[d0].date : b[0].date, seances: b.length + plus }, charge: c, bas: f.min, ecart: ecart, reps: trois(false), capacite: rirPartout ? trois(true) : null };
   }
-  // Exercice bloque : ni progres ni baisse sur la lecture longue. Mesure : repetitions + RIR s'il est saisi partout (gagner une repetition en
+  // Exercice bloque : ni progres ni baisse sur la lecture longue, en moyenne ET en mediane (une seule mauvaise serie ne cache pas un progres). Mesure : repetitions + RIR s'il est saisi partout (gagner une repetition en
   // forcant plus n'est pas progresser), sinon repetitions. Series tres longues (20 et plus) : RIR difficile a estimer, les DEUX doivent etre plates.
   function blocageV4(hist, fourchette, reprises) {
     var L = lectureLongueV4(hist, fourchette, reprises); if (!L) return null;
-    var plat = function (x) { var g = x.apres - x.avant; return g <= V4.BLOCAGE_GAIN + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
+    var plat = function (x) { var g = x.apres - x.avant; return g <= V4.BLOCAGE_GAIN + 1e-9 && x.gainMedian <= V4.BLOCAGE_GAIN + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
+    if (L.ecart > Math.max(V4.BLOCAGE_ECART, L.reps.avant * V4.BLOCAGE_ECART_PCT) + 1e-9) return null; // un creux puis une reprise n'est pas un plateau
     var longues = L.bas >= V4.BLOCAGE_RIR_REPS_MAX, x = L.capacite && !longues ? L.capacite : L.reps;
     if (!plat(x) || (longues && L.capacite && !plat(L.capacite))) return null;
     return { seances: L.plateau.seances, depuis: L.plateau.depuis, lecture: L.depuis, charge: L.charge, gain: Math.round((x.apres - x.avant) * 100) / 100, rir: x === L.capacite };
