@@ -312,6 +312,8 @@
       var S = stags[s], M = parM[S.m], tout = M.verdict === "stagne";
       if (calme[S.m]) { surveille.push(S.g.nom + " stable, " + (calme[S.m] === "refus" ? "tu as préféré ne rien changer pour l'instant" : "changement récent à laisser agir")); continue; }
       if (S.effort === "facile") { effort.push(S.g.nom); continue; }
+      // Bloque avec un volume au-dessus de la normale : la cause probable est le volume, pas la fourchette. La regle de surcharge (baisse confirmee) decide.
+      if (S.bloc && M.stimulation === "surcharge") { surveille.push(S.g.nom + " n'avance plus et le volume de ce muscle a augmenté : j'attends confirmation avant de changer quoi que ce soit"); continue; }
       if (S.effort === "monte") { surveille.push(S.g.nom + " : mêmes résultats avec de moins en moins de marge, la fatigue monte peut-être"); continue; }
       if (S.effort === "difficile" && !S.bloc) { surveille.push(S.g.nom + " stable, mais tu forces plus que prévu : vise d'abord le RIR prévu"); continue; }
       if (S.effort === "non_mesure" && !S.bloc && S.n < REGLES.STABLES_SANS_RIR) { surveille.push(S.g.nom + " stable : effort non mesuré, une séance de plus pour confirmer"); continue; }
