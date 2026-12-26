@@ -1977,17 +1977,35 @@
       if (p) ajouter(p);
     };
     // 1. Exercices : charge (0.18.0 / 0.19.0, inchange) ; les stagnations sont traitees apres les muscles.
-    groupes.forEach(function (g) {
+    var lus = groupes.map(function (g) {
       var c = { principal: principalDe(g.nom) }, e = etatExerciceProgramme(histDe(g.nom), g.fourchette, g.nom, aujourdhui);
       e.exercice = g.nom; e.muscle = c.principal; e.enEssai = !!enEssai[g.nom]; etats.push(e);
       var a4 = options.v4 ? analyseExerciceV4(histDe(g.nom), g.fourchette, exRoutineDe(g), aujourdhui) : null;
       if (a4) { a4.diagnostic.exercice = g.nom; a4.diagnostic.enEssai = e.enEssai; a4.diagnostic.bilan = bilanV4De(g); diagsV4.push(a4.diagnostic);
         // Bloque depuis 5 semaines : stagnation, meme si une seance isolee fait +1. Jamais en haut de fourchette (il manque une charge) ni pendant une baisse confirmee.
-        var bloc = a4.diagnostic.phase === "montee" && e.etat !== "regression" ? blocageV4(histDe(g.nom), g.fourchette) : null;
+        // Fatigue declaree : le coach demande de ne pas chercher de repetition en plus, des resultats plats sont donc normaux.
+        var bloc = !(fat.utilisable && fat.elevee) && a4.diagnostic.phase === "montee" && e.etat !== "regression" ? blocageV4(histDe(g.nom), g.fourchette) : null;
+        // Baisse lente : une repetition perdue de temps en temps ne declenche pas la regle des 3 seances de suite, mais se voit sur 5 semaines.
+        var lente = !bloc && e.etat !== "regression" && a4.diagnostic.phase !== "reprise" ? baisseLenteV4(histDe(g.nom), g.fourchette) : null;
+        if (lente) { e.etat = "regression"; e.baisseLente = lente; a4.diagnostic.signaux.push("baisse_lente"); }
+        // Quelques seances identiques de suite sont normales : « stagnation » seulement si la lecture sur 5 semaines la confirme.
+        if (e.etat === "stagnation" && !bloc) { e.etat = "stable"; a4.diagnostic.signaux.push("stable_recent"); }
         if (bloc) { e.etat = "stagnation"; e.blocage = bloc; a4.diagnostic.signaux.push("blocage"); a4.diagnostic.parDefaut = false;
           a4.diagnostic.conseil = "Garde " + chiffre(bloc.charge) + " kg : pas de vraie progression depuis le " + dateCourte(bloc.depuis) + " (" + bloc.seances + " séances)."; }
-        var suite = { stagnation: "résultats stables, sans progrès pour l'instant.", regression: "résultats en baisse sur tes dernières séances.", baisse_a_confirmer: "légère baisse, à confirmer à ta prochaine séance." }[e.etat];
+        var suite = { stable: "résultats stables, sans progrès pour l'instant.", regression: "résultats en baisse sur tes dernières séances.", baisse_a_confirmer: "légère baisse, à confirmer à ta prochaine séance." }[e.etat];
         if (a4.diagnostic.parDefaut && suite) a4.diagnostic.conseil = a4.diagnostic.conseil.replace("progression normale.", suite); }
+      return { g: g, c: c, e: e, a4: a4 };
+    });
+    // Coach V4 : un muscle dont la moitie ou plus des exercices lisibles baisse lentement est en baisse, meme si aucune seance isolee ne le montre.
+    // Son volume est relu en consequence (trop de volume est une cause possible).
+    if (options.v4) GROUPES.forEach(function (mu) {
+      var M = muscles[mu], xs = lus.filter(function (x) { return x.c.principal === mu && ["progression", "progression_rapide", "stable", "stagnation", "regression", "baisse_a_confirmer", "plafond"].indexOf(x.e.etat) >= 0; });
+      var lentes = xs.filter(function (x) { return x.e.baisseLente; }).length, montent = xs.filter(function (x) { return x.e.etat === "progression" || x.e.etat === "progression_rapide"; }).length;
+      if (!lentes || lentes * 2 < xs.length || montent >= lentes || ["progression", "stagnation", "irregulier", "donnees_insuffisantes"].indexOf(M.etat) < 0) return;
+      M.etat = "regression"; M.raison = "baisse_lente"; M.volume = etatVolume(M, ref, fat, vol);
+    });
+    lus.forEach(function (x) {
+      var g = x.g, c = x.c, e = x.e, a4 = x.a4;
       if (e.enEssai || !c.principal) return;
       var seriesAvant = seriesMax(g), fT = texteFourchette(g.fourchette);
       var cible = { exercice: g.nom, fourchette: fT, occurrences: occ(g) };
@@ -2002,10 +2020,13 @@
         return;
       }
       if (e.etat === "regression") {
-        var dg = e.diagnostic, unite = dg.mode === "force" ? "force estimée" : "volume de travail";
+        var lt = e.baisseLente, dg = lt ? { mode: "reps", mesure: { derniere: lt.apres }, perte: round1(lt.avant - lt.apres) } : e.diagnostic, unite = dg.mode === "force" ? "force estimée" : "volume de travail";
         var debut = round1(dg.mesure.derniere + (dg.perte || 0)), pct = debut > 0 ? round1((dg.perte || 0) / debut * 100) : null;
         var mesR = { periode: { du: null, au: e.derniereDate }, seances: 3, mesure: unite, debut: debut, fin: dg.mesure.derniere, baissePct: pct, fatigue: fat.utilisable ? fat.score : null };
         var phrase = "Baisse sur tes 3 dernières séances comparables en " + fT + " : " + unite + " " + chiffre(debut) + " kg → " + chiffre(dg.mesure.derniere) + " kg" + (pct !== null ? " (−" + chiffre(pct) + " %)" : "") + ". ";
+        if (lt) { mesR.seances = lt.seances; mesR.mesure = "répétitions par série"; mesR.periode.du = lt.depuis;
+          phrase = "Baisse lente depuis le " + dateCourte(lt.depuis) + " (" + lt.seances + " séances à " + chiffre(lt.charge) + " kg) : " + chiffre(lt.avant) + " → " + chiffre(lt.apres) + " répétitions par série (−" + chiffre(lt.pct) + " %). ";
+          a4.diagnostic.conseil = phrase + "Garde " + chiffre(ch) + " kg pour l'instant."; }
         var Mu = muscles[c.principal], vEx = Mu && Mu.volume.etat === "excessif" ? Mu.volume : null;
         if (fat.utilisable && fat.elevee && seriesAvant > REGLES.ADAPT_SERIES_MIN) {
           ajouter(base("series", { series: seriesAvant }, { series: seriesAvant - 1 }, g.nom + " : " + (seriesAvant - 1) + " séries au lieu de " + seriesAvant,
@@ -2231,9 +2252,10 @@
     BAISSE_CIBLE_PCT: 0.05, // baisse visee : -5 %
     BAISSE_MAX_PCT: 0.10,   // jamais plus de -10 % : sinon « charge adaptee manquante »
     FOURCHETTE_MAX: 15,     // prolongation temporaire jusqu'a 15 repetitions
-    // Vraie stagnation (26/12/2026) : meme charge, meme fourchette, au moins 6 seances sur 5 semaines ; la 2e moitie ne fait pas
-    // mieux que la 1re de plus d'un quart de repetition par serie. Une repetition de plus ou de moins d'une seance a l'autre ne change rien.
-    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_FENETRE: 10, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, BLOCAGE_RIR_REPS_MAX: 20
+    // Vraie stagnation (26/12/2026) : meme charge, meme fourchette, au moins 6 seances sur 5 semaines (toutes les seances de la periode) ; la
+    // 2e moitie ne fait pas mieux que la 1re de plus d'un quart de repetition par serie (1 % pour les series longues). Une repetition de plus ou de moins d'une seance a l'autre ne change rien.
+    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_FENETRE: 10, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_GAIN_PCT: 0.01, BLOCAGE_BAISSE_PCT: 0.02,
+    BAISSE_LENTE_REPS: 1, BAISSE_LENTE_PCT: 0.03
   });
   function plafondEntier(x) { return Math.ceil(x - 1e-9); }
   // RIR vise de la serie k (1..n) : P(k) = C + 1 sur la 1re moitie, C ensuite ; + ajustement selon la place des repetitions
@@ -2351,18 +2373,46 @@
     diag.parDefaut = !L.progressionApparente && ["hausse", "baisse", "incertaine"].indexOf(L.tendance) < 0; // phrase accordee ensuite avec l'etat reel de l'exercice
     return { diagnostic: diag, decision: null, baissePossible: { charge: ch, charges: charges, tendance: L.tendance, mesurable: L.mesurable } };
   }
-  // Exercice bloque ? Compare la moyenne des dernieres seances a celle des precedentes, a la MEME charge. Mesure : repetitions + RIR si
-  // le RIR est saisi partout (gagner une repetition en forcant plus n'est pas progresser), sinon repetitions. null = non bloque ou pas assez de recul.
-  function blocageV4(hist, fourchette) {
+  // Lecture sur 5 semaines : TOUTES les seances depuis au moins 35 jours a la meme charge et dans la meme fourchette, qu'il y en ait 1, 2 ou 3
+  // par semaine (seancesMin : remonte plus loin si l'exercice est rare). Une pause de plus de 14 jours remet a zero. Seules comptent les series
+  // faites a la charge du jour, en meme nombre partout (une serie ajoutee ou retiree du programme n'est ni un progres ni une baisse).
+  // Retour : null (pas assez de recul) ou { seances, depuis, charge, reps, capacite } ; reps et capacite (repetitions + RIR, si saisi partout)
+  // = { avant, apres, fin } par serie : 1re moitie, 2e moitie, 2 dernieres seances ; plateau = debut reel si les resultats etaient deja les memes avant.
+  function lectureLongueV4(hist, fourchette, seancesMin) {
     var f = enFourchette(fourchette); if (f.type !== "reps") return null;
     var h = historiqueMemePlage(hist, f).filter(function (x) { return x.date && seriesValidesV4(x).length; }), n = h.length; if (n < V4.BLOCAGE_SEANCES) return null;
     var ch = function (x) { return mesuresSeance(seriesValidesV4(x)).chargeMax; }, c = ch(h[n - 1]), i = n - 1;
-    while (i > 0 && ch(h[i - 1]) === c && joursEntre(h[i - 1].date, h[i].date) <= V4.BLOCAGE_PAUSE_JOURS) i--; // une pause remet le compteur a zero
-    var b = h.slice(i).slice(-V4.BLOCAGE_FENETRE); if (b.length < V4.BLOCAGE_SEANCES || joursEntre(b[0].date, b[b.length - 1].date) < V4.BLOCAGE_JOURS) return null;
-    var avecRir = f.min < V4.BLOCAGE_RIR_REPS_MAX && b.every(function (x) { return seriesValidesV4(x).every(function (st) { return rirUtilisableV4(st) !== null; }); });
-    var niveau = function (x) { var v = seriesValidesV4(x); return v.reduce(function (a, st) { return a + st.reps + (avecRir ? rirUtilisableV4(st) : 0); }, 0) / v.length; };
-    var moy = function (l) { return l.reduce(function (a, x) { return a + niveau(x); }, 0) / l.length; }, m = Math.floor(b.length / 2), gain = moy(b.slice(-m)) - moy(b.slice(0, m));
-    return gain > V4.BLOCAGE_GAIN + 1e-9 || gain < -V4.BLOCAGE_BAISSE - 1e-9 ? null /* progres, ou vraie baisse : regles habituelles */ : { seances: b.length, depuis: b[0].date, charge: c, gain: Math.round(gain * 100) / 100, rir: avecRir };
+    while (i > 0 && ch(h[i - 1]) === c && joursEntre(h[i - 1].date, h[i].date) <= V4.BLOCAGE_PAUSE_JOURS
+      && (n - i < (seancesMin || 0) || joursEntre(h[i].date, h[n - 1].date) < V4.BLOCAGE_JOURS)) i--;
+    var b = h.slice(i).map(function (x) { return { date: x.date, series: seriesValidesV4(x).filter(function (st) { return st.charge === c; }) }; });
+    var max = b.reduce(function (a, x) { return Math.max(a, x.series.length); }, 0);
+    b = b.filter(function (x) { return x.series.length * 2 >= max; }); // seance ecourtee : non comparable
+    if (b.length < V4.BLOCAGE_SEANCES || joursEntre(b[0].date, b[b.length - 1].date) < V4.BLOCAGE_JOURS) return null;
+    var k = b.reduce(function (a, x) { return Math.min(a, x.series.length); }, max), m = Math.floor(b.length / 2);
+    var rirPartout = b.every(function (x) { return x.series.slice(0, k).every(function (st) { return rirUtilisableV4(st) !== null; }); });
+    var moy = function (l, rir) { return l.reduce(function (a, x) { return a + x.series.slice(0, k).reduce(function (t, st) { return t + st.reps + (rir ? rirUtilisableV4(st) : 0); }, 0) / k; }, 0) / l.length; };
+    var trois = function (rir) { return { avant: moy(b.slice(0, m), rir), apres: moy(b.slice(-m), rir), fin: moy(b.slice(-2), rir) }; };
+    // Debut reel du plateau : seances plus anciennes, meme charge, au meme niveau a 1 repetition par serie pres (sert a dater, pas a juger).
+    var mb = moy(b, false), d0 = i, plus = 0; while (d0 > 0 && ch(h[d0 - 1]) === c && joursEntre(h[d0 - 1].date, h[d0].date) <= V4.BLOCAGE_PAUSE_JOURS) {
+      var sv = seriesValidesV4(h[d0 - 1]).filter(function (st) { return st.charge === c; }); if (sv.length < k || Math.abs(moy([{ series: sv }], false) - mb) > 1) break; d0--; plus++; }
+    return { seances: b.length, depuis: b[0].date, plateau: { depuis: plus ? h[d0].date : b[0].date, seances: b.length + plus }, charge: c, bas: f.min, reps: trois(false), capacite: rirPartout ? trois(true) : null };
+  }
+  // Exercice bloque : ni progres ni baisse sur la lecture longue. Mesure : repetitions + RIR s'il est saisi partout (gagner une repetition en
+  // forcant plus n'est pas progresser), sinon repetitions. Series tres longues (20 et plus) : RIR difficile a estimer, les DEUX doivent etre plates.
+  function blocageV4(hist, fourchette) {
+    var L = lectureLongueV4(hist, fourchette, V4.BLOCAGE_FENETRE); if (!L) return null;
+    var plat = function (x) { var g = x.apres - x.avant; return g <= Math.max(V4.BLOCAGE_GAIN, x.avant * V4.BLOCAGE_GAIN_PCT) + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
+    var longues = L.bas >= V4.BLOCAGE_RIR_REPS_MAX, x = L.capacite && !longues ? L.capacite : L.reps;
+    if (!plat(x) || (longues && L.capacite && !plat(L.capacite))) return null;
+    return { seances: L.plateau.seances, depuis: L.plateau.depuis, charge: L.charge, gain: Math.round((x.apres - x.avant) * 100) / 100, rir: x === L.capacite };
+  }
+  // Baisse lente : meme lecture, dans l'autre sens. La 2e moitie ET les 2 dernieres seances sont nettement sous la 1re (au moins 1 repetition
+  // par serie et 3 %), en repetitions comme en repetitions + RIR : s'arreter plus tot n'est pas baisser.
+  function baisseLenteV4(hist, fourchette) {
+    var L = lectureLongueV4(hist, fourchette); if (!L) return null;
+    var baisse = function (x) { var seuil = Math.max(V4.BAISSE_LENTE_REPS, x.avant * V4.BAISSE_LENTE_PCT) - 1e-9; return x.avant - x.apres >= seuil && x.avant - x.fin >= seuil; };
+    if (!baisse(L.reps) || (L.capacite && !baisse(L.capacite))) return null;
+    return { seances: L.seances, depuis: L.depuis, charge: L.charge, avant: round1(L.reps.avant), apres: round1(L.reps.fin), pct: round1((L.reps.avant - L.reps.fin) / L.reps.avant * 100) };
   }
   // Baisse V4 (quand la regle de « baisse confirmee » existante se declenche) : -5 % vers la charge connue la plus proche en
   // dessous, jamais plus de -10 % ; force stable avec RIR en hausse -> pas de baisse.
@@ -2520,7 +2570,7 @@
     exercicesDuProgramme: exercicesDuProgramme, seancesApres: seancesApres, plageDecision: plageDecision, productivite: productivite, nouvelleFourchette: nouvelleFourchette, texteFourchette: texteFourchette, chiffre: chiffre,
     decisionsVides: decisionsVides, lireDecisions: lireDecisions, enregistrerDecision: enregistrerDecision,
     V4: V4, rirViseV4: rirViseV4, lectureSeanceV4: lectureSeanceV4, analyseExerciceV4: analyseExerciceV4, baisseV4: baisseV4, chargesConnues: chargesConnues,
-    estimationRepsV4: estimationRepsV4, performanceReelleA: performanceReelleA, bilanDecisionV4: bilanDecisionV4, blocageV4: blocageV4, annulerDecision: annulerDecision,
+    estimationRepsV4: estimationRepsV4, performanceReelleA: performanceReelleA, bilanDecisionV4: bilanDecisionV4, blocageV4: blocageV4, baisseLenteV4: baisseLenteV4, lectureLongueV4: lectureLongueV4, annulerDecision: annulerDecision,
     FATIGUE_CRITERES: FATIGUE_CRITERES, NIVEAUX_FATIGUE: NIVEAUX_FATIGUE, scoreFatigue: scoreFatigue, repondreFatigue: repondreFatigue, heureSeance: heureSeance, dernieresSollicitations: dernieresSollicitations, rirRecent: rirRecent, recuperation: recuperation, volume: volume, priorites: priorites, morphologie: morphologie,
     // 5 bis. volume et performances par muscle (etape 3, constats seulement)
     volumeMuscles: volumeMuscles, performanceMuscles: performanceMuscles, bilanEntrainement: bilanEntrainement,

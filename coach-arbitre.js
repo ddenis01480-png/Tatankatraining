@@ -18,8 +18,6 @@
   "use strict";
   var VERSION = "1.0.0";
   var REGLES = Object.freeze({
-    STABLES: 3,                 // vraie stagnation = 3 comparaisons fiables de suite sans progres (effort mesure)...
-    STABLES_SANS_RIR: 4,        // ... 4 si l'effort n'est pas mesurable (une confirmation de plus)
     SEANCES_EFFORT: 3,          // l'effort se lit sur les 3 dernieres seances de l'exercice
     REPS_RIR_PEU_FIABLE: 20,    // fourchettes qui commencent a 20 reps et plus : RIR trop difficile a estimer
     ESSAI_SEANCES: 2,           // apres un accord : aucune autre modification du programme avant 2 seances de l'exercice
@@ -146,8 +144,11 @@
           o.compte = { progressions: p.compte.progression, stables: p.compte.stable, baisses: p.compte.regression, total: p.compte.fiables }; break; }
       }
       // Exercices bloques (5 semaines sans vraie progression) : la moitie ou plus des exercices lisibles du muscle = il stagne ; sinon, il ne peut pas « progresser » pleinement.
-      var lus = exos.filter(function (e) { return ["progression", "progression_rapide", "stagnation", "regression", "baisse_a_confirmer", "plafond"].indexOf(e.etat) >= 0; }), bloques = lus.filter(function (e) { return e.blocage; });
-      if (bloques.length && ["progresse", "ralentit", "a_surveiller"].indexOf(o.verdict) >= 0) { if (bloques.length * 2 >= lus.length) o.verdict = "stagne"; else if (o.verdict === "progresse") o.verdict = "ralentit"; }
+      var lus = exos.filter(function (e) { return ["progression", "progression_rapide", "stable", "stagnation", "regression", "baisse_a_confirmer", "plafond"].indexOf(e.etat) >= 0; }), bloques = lus.filter(function (e) { return e.blocage; });
+      if (bloques.length && ["progresse", "ralentit", "a_surveiller", "illisible"].indexOf(o.verdict) >= 0) { if (bloques.length * 2 >= lus.length) o.verdict = "stagne"; else if (o.verdict === "progresse") o.verdict = "ralentit"; }
+      // Baisse lente d'une partie seulement du muscle : jamais « progresse ». Fatigue declaree : des resultats plats sont attendus, ce n'est pas une stagnation.
+      if (o.verdict === "progresse" && exos.some(function (e) { return e.baisseLente; })) o.verdict = "a_surveiller";
+      if (o.verdict === "stagne" && base.fatigue && base.fatigue.utilisable && base.fatigue.elevee) o.verdict = "a_surveiller";
       // Stimulation : toujours par rapport a TA reference (periodes ou ce muscle progressait), jamais a une moyenne generale.
       var RV = M.volume.reference, enPlus = RV ? M.directParSemaine + M.indirectParSemaine - RV.totalMax : 0, enMoins = RV ? RV.directMin - M.directParSemaine : 0;
       o.volumeEnHausse = M.volume.etat === "excessif" && !(enPlus >= REGLES.MARGE_VOLUME) && M.volume.raison === "volume_en_hausse_recente";
@@ -274,11 +275,13 @@
     var surveille = [], effort = [];
 
     // 3. Regressions confirmees (3 seances), la plus marquee d'abord.
-    var regs = muscles.filter(function (m) { return m.verdict === "regresse"; }).sort(function (a, b) { return b.compte.baisses - a.compte.baisses || (a.muscle < b.muscle ? -1 : 1); });
+    var regs = muscles.filter(function (m) { return m.verdict === "regresse"; }).sort(function (a, b) { return (b.compte ? b.compte.baisses : 0) - (a.compte ? a.compte.baisses : 0) || (a.muscle < b.muscle ? -1 : 1); });
     for (var r = 0; r < regs.length; r++) {
       var R = regs[r], gsR = groupesDe(R.muscle), exR = base.exercices.filter(function (e) { return e.muscle === R.muscle && e.etat === "regression"; }).map(function (e) { return e.exercice; }).sort();
       if (calme[R.muscle]) { surveille.push(R.libelle + " en baisse, " + (calme[R.muscle] === "refus" ? "tu as préféré ne rien changer pour l'instant" : "changement récent à laisser agir")); continue; }
-      var constatR = R.libelle + " en baisse : " + R.compte.baisses + " baisses sur " + R.compte.total + " comparaisons en 28 jours.", p3 = null;
+      var lentes = base.exercices.filter(function (e) { return e.muscle === R.muscle && e.baisseLente; }), L0 = lentes[0], p3 = null;
+      var constatR = L0 ? R.libelle + " en baisse lente : " + L0.exercice + ", " + chiffre(L0.baisseLente.avant) + " → " + chiffre(L0.baisseLente.apres) + " répétitions par série à " + chiffre(L0.baisseLente.charge) + " kg depuis le " + L0.baisseLente.depuis.slice(8, 10) + "/" + L0.baisseLente.depuis.slice(5, 7) + "."
+        : R.libelle + " en baisse : " + R.compte.baisses + " baisses sur " + R.compte.total + " comparaisons en 28 jours.";
       if (R.stimulation === "surcharge") {
         var enTrop = constatR + " Volume actuel : " + chiffre(R.direct) + " séries directes et " + chiffre(R.indirect) + " indirectes par semaine, " + (R.volumeEnHausse ? "en hausse par rapport aux 4 semaines d'avant." : "au-dessus de tes " + refTexte(R.reference) + " (" + chiffre(R.reference.totalMax) + " au plus).");
         // La serie retiree va a un muscle qui n'est ni en baisse, ni en surcharge, ni deja au-dessus de sa reference ; un muscle sous-stimule passe d'abord.
@@ -303,9 +306,8 @@
       var m = ctx.principal(g.nom); if (!m || !libre(g.nom)) return; var e = base.exercices.filter(function (x) { return x.exercice === g.nom && T(x.fourchette) === T(g.fourchette); })[0]; if (!e || e.etat !== "stagnation") return;
       var d = diagV4[g.nom + "|" + T(g.fourchette)]; if (d && (d.phase === "haut_atteint" || d.phase === "reprise")) return; // il manque une charge, pas un changement de programme
       if (g.occurrences.some(function (o) { var rt = routines.filter(function (x) { return x && String(x.id) === String(o.routineId); })[0]; return rt && rt.exercises[o.index].fourchetteOrigine; })) return; // prolongation V4 en cours
-      var cs = comparaisons(CE, ctx.hist(g.nom), g.fourchette, g.nom, null, 12), n = 0; while (n < cs.length && cs[n].resultat === "stable" && cs[n].memeCharge) n++;
-      if (!e.blocage && n < REGLES.STABLES) return; // une charge changee remet le compteur a zero : repartir en bas de fourchette est normal
-      stags.push({ g: g, m: m, n: n, bloc: e.blocage || null, depuis: e.blocage ? e.blocage.depuis : cs[n - 1].precedente, effort: effortRecent(CE, ctx.hist(g.nom), g.fourchette) });
+      if (!e.blocage) return; // quelques seances identiques ne suffisent pas : lecture sur 5 semaines (moteur, blocageV4)
+      stags.push({ g: g, m: m, bloc: e.blocage, depuis: e.blocage.depuis, effort: effortRecent(CE, ctx.hist(g.nom), g.fourchette) });
     });
     stags.sort(function (a, b) { return a.depuis < b.depuis ? -1 : a.depuis > b.depuis ? 1 : a.g.nom < b.g.nom ? -1 : 1; });
     for (var s = 0; s < stags.length; s++) {
@@ -313,12 +315,10 @@
       if (calme[S.m]) { surveille.push(S.g.nom + " stable, " + (calme[S.m] === "refus" ? "tu as préféré ne rien changer pour l'instant" : "changement récent à laisser agir")); continue; }
       if (S.effort === "facile") { effort.push(S.g.nom); continue; }
       // Bloque avec un volume au-dessus de la normale : la cause probable est le volume, pas la fourchette. La regle de surcharge (baisse confirmee) decide.
-      if (S.bloc && M.stimulation === "surcharge") { surveille.push(S.g.nom + " n'avance plus et le volume de ce muscle a augmenté : j'attends confirmation avant de changer quoi que ce soit"); continue; }
+      if (M.stimulation === "surcharge") { surveille.push(S.g.nom + " n'avance plus et le volume de ce muscle a augmenté : j'attends confirmation avant de changer quoi que ce soit"); continue; }
       if (S.effort === "monte") { surveille.push(S.g.nom + " : mêmes résultats avec de moins en moins de marge, la fatigue monte peut-être"); continue; }
-      if (S.effort === "difficile" && !S.bloc) { surveille.push(S.g.nom + " stable, mais tu forces plus que prévu : vise d'abord le RIR prévu"); continue; }
-      if (S.effort === "non_mesure" && !S.bloc && S.n < REGLES.STABLES_SANS_RIR) { surveille.push(S.g.nom + " stable : effort non mesuré, une séance de plus pour confirmer"); continue; }
       if (fatigueDeclaree) { surveille.push(S.g.nom + " stable, mais tu as déclaré une fatigue élevée : récupère d'abord"); continue; }
-      var constat = S.bloc ? S.bloc.seances + " séances à " + chiffre(S.bloc.charge) + " kg en " + T(S.g.fourchette) + " depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ", sans vraie progression." : "Aucun progrès sur " + S.n + " comparaisons de suite en " + T(S.g.fourchette) + " (depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ")" + (S.effort === "conforme" ? ", effort conforme." : "."), p4 = null;
+      var constat = S.bloc.seances + " séances à " + chiffre(S.bloc.charge) + " kg en " + T(S.g.fourchette) + " depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ", sans vraie progression.", p4 = null;
       if (tout) {
         p4 = repartir(S.m, M.libelle + " stagne. " + constat);
         if (!p4 && M.stimulation === "sous_stimule" && S.effort === "conforme" && M.indirect <= M.direct) {

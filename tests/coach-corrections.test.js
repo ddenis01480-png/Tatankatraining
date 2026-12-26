@@ -94,5 +94,26 @@ t('C : charge augmentee, pause de plus de 14 jours, vraie baisse : pas une stagn
 t('C : haut de fourchette atteint -> il manque une charge, pas un changement de programme', () => {
   const r = v4(hist(VAR.map(() => [12, 12, 12, 2, 1, 1]), 5), [R(1, '8-12')], 36); assert.strictEqual(r.base.exercices[0].blocage, undefined); assert.notStrictEqual(r.g.statut, 'proposition');
 });
+
+// ── Correction 1 (26/12/2026) : lecture sur 5 semaines, quel que soit le nombre de seances par semaine ──
+const FREQ = { 1: [7], 2: [3, 4], 3: [2, 2, 3] };
+const rythme = (k, sem, faire) => { const l = []; let j = 0; for (let i = 0; j <= sem * 7; i++) { l.push(S(j, 1, '8-12', 30, ...faire(i, j / 7))); j += FREQ[k][i % k]; } return l; };
+const finDe = l => Math.round((Date.parse(l[l.length - 1].date) - Date.parse(J(0))) / 864e5), etatDe = (l, extra) => { const d = { sessions: l, routines: [R(1, '8-12')], ...extra }, b = CE.propositionsAdaptation(d, { v4: true, sansDeplacements: true, maintenant: J(finDe(l)) }); return { e: b.exercices[0], b, g: ARB.arbitrer(CE, d, { maintenant: J(finDe(l)), base: b }) }; };
+[1, 2, 3].forEach(k => {
+  t('1 : ' + k + ' seance(s) par semaine, resultats plats a une repetition pres -> stagnation', () => { const r = etatDe(rythme(k, 8, i => [[10, 10, 10 - i % 2], [2, 1, 1]])); assert.strictEqual(r.e.etat, 'stagnation', JSON.stringify(r.e.comparaisons)); assert.ok(r.e.blocage); assert.strictEqual(r.g.muscles.find(m => m.muscle === 'Pectoraux').verdict, 'stagne'); });
+  t('1 : ' + k + ' seance(s) par semaine, une repetition perdue de temps en temps -> baisse confirmee', () => { const r = etatDe(rythme(k, 8, (i, s) => { const x = 30 - Math.round(s * 1.6); return [[0, 1, 2].map(q => Math.floor((x + q) / 3)), [1, 1, 1]]; })); assert.strictEqual(r.e.etat, 'regression', JSON.stringify(r.e)); assert.strictEqual(r.g.muscles.find(m => m.muscle === 'Pectoraux').verdict, 'regresse'); assert.notStrictEqual(r.g.statut, 'programme_ok'); });
+  t('1 : ' + k + ' seance(s) par semaine, progression meme lente -> aucune alerte', () => { const r = etatDe(rythme(k, 6, (i, s) => { const x = 25 + Math.floor(s * 1.4); return [[0, 1, 2].map(q => Math.floor((x + q) / 3)), [2, 1, 1]]; })); assert.ok(!r.e.blocage && !r.e.baisseLente, JSON.stringify(r.e)); assert.strictEqual(r.g.proposition, null); });
+});
+t('1 : trois seances identiques de suite ne suffisent plus ; pause de 3 semaines : le recul repart a zero', () => {
+  assert.strictEqual(etatDe(rythme(2, 2, () => [[10, 10, 10], [2, 1, 1]])).e.etat, 'stable');
+  const l = rythme(2, 4, () => [[10, 10, 10], [2, 1, 1]]).concat(rythme(2, 3, () => [[9, 9, 9], [2, 1, 1]]).map(s => S(finDe([s]) + 50, 1, '8-12', 30, [9, 9, 9], [2, 1, 1]))), e = etatDe(l).e; assert.ok(!e.blocage && !e.baisseLente); });
+t('1 : fatigue declaree -> des resultats plats ne sont pas une stagnation ; s arreter plus tot (RIR en hausse) n est pas une baisse', () => {
+  const l = rythme(2, 7, i => [[10, 10, 10 - i % 2], [2, 1, 1]]), f = fiche(finDe(l), 3), r = etatDe(l, { fatigue: f }); assert.ok(!r.e.blocage); assert.notStrictEqual(r.g.muscles.find(m => m.muscle === 'Pectoraux').verdict, 'stagne'); assert.strictEqual(r.g.proposition, null);
+  const p = etatDe(rythme(2, 7, (i, s) => { const x = Math.floor(s / 3); return [[11 - x, 11 - x, 11 - x], [1 + x, 1 + x, 1 + x]]; })); assert.ok(!p.e.baisseLente, JSON.stringify(p.e.baisseLente)); });
+t('1 : une serie ajoutee ou retiree du programme n est ni un progres ni une baisse', () => {
+  const l = rythme(2, 7, (i, s) => [s < 3.5 ? [10, 10, 9] : [10, 10, 9, 6], s < 3.5 ? [2, 1, 1] : [2, 1, 1, 0]]); assert.ok(!etatDe(l).e.baisseLente); });
+t('1 : en seance, une baisse lente donne le meme message que l accueil, jamais « +1 repetition »', () => {
+  const l = rythme(2, 8, (i, s) => { const x = 30 - Math.round(s * 1.6); return [[0, 1, 2].map(q => Math.floor((x + q) / 3)), [1, 1, 1]]; }), d = { sessions: l, routines: [R(1, '8-12')] }, fin = J(finDe(l));
+  const r = ui.avecCoachGlobal(CE, CE.propositionsAdaptation(d, { v4: true, sansDeplacements: true, maintenant: fin }), d), m = ui.conseilFatigueSeance(CE, r, EX, '8-12'); assert.ok(m && /Baisse lente depuis/.test(m.msg) && !/\bvise \d+ rep/.test(m.msg), JSON.stringify(m)); });
 module.exports = { t, S, R, J, v4, EX };
 process.on('exit', () => { console.log('\n' + ok + '/' + n + ' tests passes'); if (ok !== n) process.exitCode = 1; });
