@@ -2255,7 +2255,7 @@
     FOURCHETTE_MAX: 15,     // prolongation temporaire jusqu'a 15 repetitions
     // Vraie stagnation (26/12/2026) : meme charge, meme fourchette, au moins 6 seances sur 5 semaines (toutes les seances de la periode) ; la
     // 2e moitie ne fait pas mieux que la 1re de plus d'un quart de repetition par serie. Une repetition de plus ou de moins d'une seance a l'autre ne change rien.
-    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, PAUSE_GENERALE_JOURS: 10, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_BAISSE_PCT: 0.02, BLOCAGE_ECART: 1.25, BLOCAGE_ECART_PCT: 0.04,
+    BLOCAGE_SEANCES: 6, BLOCAGE_SEANCES_RIR: 8, BLOCAGE_JOURS: 35, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, PAUSE_GENERALE_JOURS: 10, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_BAISSE_PCT: 0.02, BLOCAGE_ECART: 1.25, BLOCAGE_ECART_PCT: 0.04,
     BAISSE_LENTE_REPS: 1, BAISSE_LENTE_PCT: 0.03, BAISSE_LENTE_REMONTEE: 0.1
   });
   function plafondEntier(x) { return Math.ceil(x - 1e-9); }
@@ -2408,8 +2408,9 @@
     var L = lectureLongueV4(hist, fourchette, reprises); if (!L) return null;
     var plat = function (x) { var g = x.apres - x.avant; return g <= V4.BLOCAGE_GAIN + 1e-9 && x.gainMedian <= V4.BLOCAGE_GAIN + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
     if (L.ecart > Math.max(V4.BLOCAGE_ECART, L.reps.avant * V4.BLOCAGE_ECART_PCT) + 1e-9) return null; // un creux puis une reprise n'est pas un plateau
-    var longues = L.bas >= V4.BLOCAGE_RIR_REPS_MAX, x = L.capacite && !longues ? L.capacite : L.reps;
-    if (!plat(x) || (longues && L.capacite && !plat(L.capacite))) return null;
+    // Peu de seances (exercice fait une fois par semaine) : le RIR seul est trop imprecis, les repetitions doivent aussi etre plates.
+    var deux = L.bas >= V4.BLOCAGE_RIR_REPS_MAX || L.seances < V4.BLOCAGE_SEANCES_RIR, x = L.capacite && !deux ? L.capacite : L.reps;
+    if (!plat(x) || (deux && L.capacite && !plat(L.capacite))) return null;
     return { seances: L.plateau.seances, depuis: L.plateau.depuis, lecture: L.depuis, charge: L.charge, gain: Math.round((x.apres - x.avant) * 100) / 100, rir: x === L.capacite };
   }
   // Baisse lente : meme lecture, dans l'autre sens. La 2e moitie ET les 2 dernieres seances sont nettement sous la 1re (au moins 1 repetition

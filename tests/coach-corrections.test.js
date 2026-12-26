@@ -81,7 +81,7 @@ t('C : bloque depuis 5 semaines avec ±1 repetition -> stagnation, muscle « sta
   const ap = CE.appliquerProposition([R(1, '8-12')], r.g.proposition, {}); assert.strictEqual(ARB.totalSeries(CE, ap.routines), 3); assert.ok(CE.comparerDurees([R(1, '8-12')], ap.routines, 60).ok);
 });
 t('C : repetitions gagnees seulement en forcant plus (RIR qui baisse) -> bloque ; sans RIR, on ne juge que les repetitions', () => {
-  const l = [[8, 8, 8, 4, 4, 4], [8, 8, 9, 4, 4, 3], [8, 9, 9, 4, 3, 3], [9, 9, 9, 3, 3, 3], [9, 9, 10, 3, 3, 2], [9, 10, 10, 3, 2, 2], [10, 10, 10, 2, 2, 2]]; assert.ok(bloc(hist(l, 6))); assert.strictEqual(bloc(hist(l.map(x => x.slice(0, 3)), 6)), null);
+  const l = [[8, 8, 8, 4, 4, 4], [8, 8, 9, 4, 4, 3], [8, 9, 9, 4, 3, 3], [9, 9, 9, 3, 3, 3], [9, 9, 10, 3, 3, 2], [9, 10, 10, 3, 2, 2], [10, 10, 10, 2, 2, 2]]; assert.ok(bloc(hist([[8, 8, 8, 4, 4, 4]].concat(l), 5))); assert.strictEqual(bloc(hist(l, 6)), null, 'moins de 8 seances : le RIR seul ne suffit pas'); assert.strictEqual(bloc(hist(l.map(x => x.slice(0, 3)), 6)), null);
 });
 t('C : jamais bloque quand ca progresse, meme lentement, ni avant 6 seances et 5 semaines', () => {
   assert.strictEqual(bloc(hist([[8, 8, 8], [8, 8, 9], [8, 9, 8], [9, 9, 9], [9, 9, 9], [9, 9, 10], [9, 10, 10], [10, 10, 9]], 5)), null);
