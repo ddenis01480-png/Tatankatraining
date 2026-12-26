@@ -2254,9 +2254,9 @@
     BAISSE_MAX_PCT: 0.10,   // jamais plus de -10 % : sinon « charge adaptee manquante »
     FOURCHETTE_MAX: 15,     // prolongation temporaire jusqu'a 15 repetitions
     // Vraie stagnation (26/12/2026) : meme charge, meme fourchette, au moins 6 seances sur 5 semaines (toutes les seances de la periode) ; la
-    // 2e moitie ne fait pas mieux que la 1re de plus d'un quart de repetition par serie (1 % pour les series longues). Une repetition de plus ou de moins d'une seance a l'autre ne change rien.
-    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_FENETRE: 10, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, PAUSE_GENERALE_JOURS: 10, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_GAIN_PCT: 0.01, BLOCAGE_BAISSE_PCT: 0.02,
-    BAISSE_LENTE_REPS: 1, BAISSE_LENTE_PCT: 0.03
+    // 2e moitie ne fait pas mieux que la 1re de plus d'un quart de repetition par serie. Une repetition de plus ou de moins d'une seance a l'autre ne change rien.
+    BLOCAGE_SEANCES: 6, BLOCAGE_JOURS: 35, BLOCAGE_GAIN: 0.25, BLOCAGE_BAISSE: 0.5, BLOCAGE_PAUSE_JOURS: 14, PAUSE_GENERALE_JOURS: 10, BLOCAGE_RIR_REPS_MAX: 20, BLOCAGE_BAISSE_PCT: 0.02,
+    BAISSE_LENTE_REPS: 1, BAISSE_LENTE_PCT: 0.03, BAISSE_LENTE_REMONTEE: 0.1
   });
   function plafondEntier(x) { return Math.ceil(x - 1e-9); }
   // RIR vise de la serie k (1..n) : P(k) = C + 1 sur la 1re moitie, C ensuite ; + ajustement selon la place des repetitions
@@ -2375,18 +2375,18 @@
     return { diagnostic: diag, decision: null, baissePossible: { charge: ch, charges: charges, tendance: L.tendance, mesurable: L.mesurable } };
   }
   // Lecture sur 5 semaines : TOUTES les seances depuis au moins 35 jours a la meme charge et dans la meme fourchette, qu'il y en ait 1, 2 ou 3
-  // par semaine (seancesMin : remonte plus loin si l'exercice est rare). Une pause remet a zero : 14 jours sans l'exercice, ou 10 jours sans
+  // par semaine (6 seances au moins). Une pause remet a zero : 14 jours sans l'exercice, ou 10 jours sans
   // aucune seance (reprises : dates de reprise apres un tel arret) ; il faut du temps pour retrouver son niveau. Seules comptent les series
   // faites a la charge du jour, en meme nombre partout (une serie ajoutee ou retiree du programme n'est ni un progres ni une baisse).
   // Retour : null (pas assez de recul) ou { seances, depuis, charge, reps, capacite } ; reps et capacite (repetitions + RIR, si saisi partout)
-  // = { avant, apres, fin } par serie : 1re moitie, 2e moitie, 2 dernieres seances ; plateau = debut reel si les resultats etaient deja les memes avant.
-  function lectureLongueV4(hist, fourchette, seancesMin, reprises) {
+  // = { avant, apres, debut, fin } par serie : 1re moitie, 2e moitie, ses 2 premieres seances, ses 2 dernieres ; plateau = debut reel si les resultats etaient deja les memes avant.
+  function lectureLongueV4(hist, fourchette, reprises) {
     var f = enFourchette(fourchette); if (f.type !== "reps") return null;
     var h = historiqueMemePlage(hist, f).filter(function (x) { return x.date && seriesValidesV4(x).length; }), n = h.length; if (n < V4.BLOCAGE_SEANCES) return null;
     var ch = function (x) { return mesuresSeance(seriesValidesV4(x)).chargeMax; }, c = ch(h[n - 1]), i = n - 1;
     var suivie = function (q) { return ch(h[q - 1]) === c && joursEntre(h[q - 1].date, h[q].date) <= V4.BLOCAGE_PAUSE_JOURS && !(reprises || []).some(function (d) { return d > h[q - 1].date && d <= h[q].date; }); };
     while (i > 0 && suivie(i)
-      && (n - i < (seancesMin || 0) || joursEntre(h[i].date, h[n - 1].date) < V4.BLOCAGE_JOURS)) i--;
+      && (n - i < V4.BLOCAGE_SEANCES || joursEntre(h[i].date, h[n - 1].date) < V4.BLOCAGE_JOURS)) i--;
     var b = h.slice(i).map(function (x) { return { date: x.date, series: seriesValidesV4(x).filter(function (st) { return st.charge === c; }) }; });
     var max = b.reduce(function (a, x) { return Math.max(a, x.series.length); }, 0);
     b = b.filter(function (x) { return x.series.length * 2 >= max; }); // seance ecourtee : non comparable
@@ -2394,7 +2394,7 @@
     var k = b.reduce(function (a, x) { return Math.min(a, x.series.length); }, max), m = Math.floor(b.length / 2);
     var rirPartout = b.every(function (x) { return x.series.slice(0, k).every(function (st) { return rirUtilisableV4(st) !== null; }); });
     var moy = function (l, rir) { return l.reduce(function (a, x) { return a + x.series.slice(0, k).reduce(function (t, st) { return t + st.reps + (rir ? rirUtilisableV4(st) : 0); }, 0) / k; }, 0) / l.length; };
-    var trois = function (rir) { return { avant: moy(b.slice(0, m), rir), apres: moy(b.slice(-m), rir), fin: moy(b.slice(-2), rir) }; };
+    var trois = function (rir) { return { avant: moy(b.slice(0, m), rir), apres: moy(b.slice(-m), rir), debut: moy(b.slice(-m).slice(0, 2), rir), fin: moy(b.slice(-2), rir) }; };
     // Debut reel du plateau : seances plus anciennes, meme charge, au meme niveau a 1 repetition par serie pres (sert a dater, pas a juger).
     var mb = moy(b, false), d0 = i, plus = 0; while (d0 > 0 && suivie(d0)) {
       var sv = seriesValidesV4(h[d0 - 1]).filter(function (st) { return st.charge === c; }); if (sv.length < k || Math.abs(moy([{ series: sv }], false) - mb) > 1) break; d0--; plus++; }
@@ -2403,17 +2403,18 @@
   // Exercice bloque : ni progres ni baisse sur la lecture longue. Mesure : repetitions + RIR s'il est saisi partout (gagner une repetition en
   // forcant plus n'est pas progresser), sinon repetitions. Series tres longues (20 et plus) : RIR difficile a estimer, les DEUX doivent etre plates.
   function blocageV4(hist, fourchette, reprises) {
-    var L = lectureLongueV4(hist, fourchette, V4.BLOCAGE_FENETRE, reprises); if (!L) return null;
-    var plat = function (x) { var g = x.apres - x.avant; return g <= Math.max(V4.BLOCAGE_GAIN, x.avant * V4.BLOCAGE_GAIN_PCT) + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
+    var L = lectureLongueV4(hist, fourchette, reprises); if (!L) return null;
+    var plat = function (x) { var g = x.apres - x.avant; return g <= V4.BLOCAGE_GAIN + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
     var longues = L.bas >= V4.BLOCAGE_RIR_REPS_MAX, x = L.capacite && !longues ? L.capacite : L.reps;
     if (!plat(x) || (longues && L.capacite && !plat(L.capacite))) return null;
     return { seances: L.plateau.seances, depuis: L.plateau.depuis, lecture: L.depuis, charge: L.charge, gain: Math.round((x.apres - x.avant) * 100) / 100, rir: x === L.capacite };
   }
   // Baisse lente : meme lecture, dans l'autre sens. La 2e moitie ET les 2 dernieres seances sont nettement sous la 1re (au moins 1 repetition
   // par serie et 3 %), en repetitions comme en repetitions + RIR : s'arreter plus tot n'est pas baisser.
+  // Et la 2e moitie ne remonte pas : une chute d'un coup (autre reglage, mauvaise passe) suivie d'une reprise n'est pas une baisse lente.
   function baisseLenteV4(hist, fourchette, reprises) {
-    var L = lectureLongueV4(hist, fourchette, 0, reprises); if (!L) return null;
-    var baisse = function (x) { var seuil = Math.max(V4.BAISSE_LENTE_REPS, x.avant * V4.BAISSE_LENTE_PCT) - 1e-9; return x.avant - x.apres >= seuil && x.avant - x.fin >= seuil; };
+    var L = lectureLongueV4(hist, fourchette, reprises); if (!L) return null;
+    var baisse = function (x) { var seuil = Math.max(V4.BAISSE_LENTE_REPS, x.avant * V4.BAISSE_LENTE_PCT) - 1e-9; return x.avant - x.apres >= seuil && x.avant - x.fin >= seuil && x.fin <= x.debut + V4.BAISSE_LENTE_REMONTEE; };
     if (!baisse(L.reps) || (L.capacite && !baisse(L.capacite))) return null;
     return { seances: L.seances, depuis: L.depuis, charge: L.charge, avant: round1(L.reps.avant), apres: round1(L.reps.fin), pct: round1((L.reps.avant - L.reps.fin) / L.reps.avant * 100) };
   }
