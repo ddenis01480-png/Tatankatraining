@@ -26,6 +26,7 @@
     BILAN_EXERCICE: 3,          // efficacite d'un changement d'exercice / de fourchette : 3 comparaisons fiables faites depuis
     BILAN_MUSCLE: 4,            // efficacite d'un changement de volume : 4 comparaisons fiables du muscle ET 28 jours
     BILAN_ABANDON_JOURS: 84,    // au-dela, sans assez de donnees : « non mesurable »
+    MARGE_FREQUENCE: 0.5,       // ecart de frequence pris en compte a partir d'une demi-seance par semaine
     MARGE_VOLUME: 1,            // ecart de volume pris en compte seulement a partir d'une serie par semaine
     TOLERANCE_SEANCE_S: 60,
     FENETRES_ELARGIES: [42, 56],
@@ -290,6 +291,19 @@
       if (!accepteFamille(CE, ctx, rt(x.oy.routineId), p.muscle) || !accepteFamille(CE, ctx, rt(x.o.routineId), x.my)) return false;
       return [p.muscle, x.my].every(function (m) { var a = joursDeSuite(CE, ctx, routines, m), b = joursDeSuite(CE, ctx, apres, m); return b !== null && (b === 0 || (a !== null && b <= a && m !== p.muscle)); });
     };
+    // Cause probable d'un muscle qui n'avance plus, comparee a SES periodes de progression : frequence, puis volume. null = aucune cause connue.
+    var causeDe = function (m) {
+      var M = parM[m], R = M.reference; if (!R) return null;
+      if (R.frequenceMin - M.frequence >= REGLES.MARGE_FREQUENCE) return "frequence";
+      if (M.evolutionVolume === "hausse" && M.direct + M.indirect - R.totalMax >= REGLES.MARGE_VOLUME) return "volume_haut";
+      return R.directMin - M.direct >= REGLES.MARGE_VOLUME ? "volume_bas" : null;
+    };
+    var texteCause = function (m, c) {
+      var M = parM[m], R = M.reference;
+      return c === "frequence" ? M.libelle + " : travaillé " + chiffre(M.frequence) + " fois par semaine, contre au moins " + chiffre(R.frequenceMin) + " quand il progressait. Retrouve d'abord ce rythme"
+        : c === "volume_haut" ? M.libelle + " n'avance plus alors que son volume a augmenté (" + chiffre(M.direct + M.indirect) + " séries par semaine, " + chiffre(R.totalMax) + " au plus quand il progressait) : c'est la première piste, avant tout autre changement"
+        : M.libelle + " : " + chiffre(M.direct) + " séries directes par semaine, contre au moins " + chiffre(R.directMin) + " quand il progressait. C'est la première piste, avant tout autre changement";
+    };
     // Tout le muscle dans une seule seance : un de ses exercices change de seance avec un exercice d'un muscle qui progresse.
     var repartir = function (m, raison) {
       var M = parM[m], gs = groupesDe(m), rs = {}; gs.forEach(function (g) { g.occurrences.forEach(function (o) { rs[String(o.routineId)] = true; }); });
@@ -305,7 +319,7 @@
     };
     var refTexte = function (R) { return pluriel(R.periodes, "période") + " de 4 semaines où il progressait"; };
     var retenir = function (p, m) { res.proposition = p; return fin("proposition", p.titre, p.raison); };
-    var surveille = [], effort = [];
+    var surveille = [], effort = []; surveille.push = function (x) { return surveille.indexOf(x) < 0 ? Array.prototype.push.call(surveille, x) : surveille.length; }; // jamais deux fois la meme phrase
 
     // 3. Regressions confirmees (3 seances), la plus marquee d'abord.
     var regs = muscles.filter(function (m) { return m.verdict === "regresse"; }).sort(function (a, b) { return (b.compte ? b.compte.baisses : 0) - (a.compte ? a.compte.baisses : 0) || (a.muscle < b.muscle ? -1 : 1); });
@@ -315,6 +329,7 @@
       var lentes = base.exercices.filter(function (e) { return e.muscle === R.muscle && e.baisseLente; }), L0 = lentes[0], p3 = null;
       var constatR = L0 ? R.libelle + " en baisse lente : " + L0.exercice + ", " + chiffre(L0.baisseLente.avant) + " → " + chiffre(L0.baisseLente.apres) + " répétitions par série à " + chiffre(L0.baisseLente.charge) + " kg depuis le " + L0.baisseLente.depuis.slice(8, 10) + "/" + L0.baisseLente.depuis.slice(5, 7) + "."
         : R.libelle + " en baisse : " + R.compte.baisses + " baisses sur " + R.compte.total + " comparaisons en 28 jours.";
+      if (fatigueDeclaree) { surveille.push(R.libelle + " en baisse, avec une fatigue élevée déclarée : récupère d'abord"); continue; }
       if (R.stimulation === "surcharge") {
         var enTrop = constatR + " Volume actuel : " + chiffre(R.direct) + " séries directes et " + chiffre(R.indirect) + " indirectes par semaine, " + (R.volumeEnHausse ? "en hausse par rapport aux 4 semaines d'avant." : "au-dessus de tes " + refTexte(R.reference) + " (" + chiffre(R.reference.totalMax) + " au plus).");
         // La serie retiree va a un muscle qui n'est ni en baisse, ni en surcharge, ni deja au-dessus de sa reference ; un muscle sous-stimule passe d'abord.
@@ -328,6 +343,8 @@
         if (p3) p3.objectif = "stopper_baisse";
         if (p3) p3.remplaceCharge = donne.map(function (g) { return g.nom; });
       }
+      var cR = p3 ? null : causeDe(R.muscle);
+      if (cR) { if (cR === "frequence") p3 = repartir(R.muscle, constatR); if (!p3) { surveille.push(texteCause(R.muscle, cR)); continue; } }
       for (var q = 0; !p3 && q < gsR.length; q++) if (exR.indexOf(gsR[q].nom) >= 0 && libre(gsR[q].nom)) p3 = remplacer(gsR[q], R.muscle, constatR);
       if (p3) return retenir(p3);
       surveille.push(exR.some(function (n) { return prisV4[n]; }) ? R.libelle + " en baisse : le coach te propose d'abord d'ajuster la charge" : R.libelle + " en baisse, sans cause assez claire pour changer ton programme");
@@ -349,18 +366,25 @@
       if (S.effort === "facile") { effort.push(S.g.nom); continue; }
       // Bloque avec un volume au-dessus de la normale : la cause probable est le volume, pas la fourchette. La regle de surcharge (baisse confirmee) decide.
       if (M.stimulation === "surcharge") { surveille.push(S.g.nom + " n'avance plus et le volume de ce muscle a augmenté : j'attends confirmation avant de changer quoi que ce soit"); continue; }
+      var bas = base.exercices.filter(function (e) { return e.muscle === S.m && e.exercice !== S.g.nom && e.etat === "regression"; })[0];
+      if (bas) { surveille.push(S.g.nom + " n'avance plus et " + bas.exercice + " baisse : le muscle récupère peut-être mal, ce n'est pas une question de fourchette"); continue; }
+      if (S.effort === "difficile") { surveille.push(S.g.nom + " n'avance plus et tu forces plus que prévu : vise d'abord le RIR prévu"); continue; }
       if (S.effort === "monte") { surveille.push(S.g.nom + " : mêmes résultats avec de moins en moins de marge, la fatigue monte peut-être"); continue; }
       if (fatigueDeclaree) { surveille.push(S.g.nom + " stable, mais tu as déclaré une fatigue élevée : récupère d'abord"); continue; }
       var constat = S.bloc.seances + " séances à " + chiffre(S.bloc.charge) + " kg en " + T(S.g.fourchette) + " depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ", sans vraie progression.", p4 = null;
-      if (tout) {
-        p4 = repartir(S.m, M.libelle + " stagne. " + constat);
-        if (!p4 && M.stimulation === "sous_stimule" && S.effort === "conforme" && M.indirect <= M.direct) {
+      var ca = M.verdict === "progresse" ? null : causeDe(S.m); // le reste du muscle avance : la cause est dans l'exercice, pas dans son volume
+      if (ca === "frequence" || ca === "volume_bas") {
+        if (ca === "frequence") p4 = repartir(S.m, M.libelle + " n'avance plus. " + constat);
+        else if (S.effort === "conforme" && M.indirect <= M.direct) {
           var donneurs = ctx.groupes.filter(function (g) { var md = ctx.principal(g.nom), D = md && parM[md]; return D && md !== S.m && !calme[md] && D.verdict === "progresse" && !D.elargi && D.reference && D.direct - 1 >= D.reference.directMin; });
-          p4 = transferer([S.g].concat(groupesDe(S.m).filter(function (g) { return g !== S.g; })), donneurs, S.m, M.libelle + " stagne avec " + chiffre(M.direct) + " séries directes par semaine, moins que lors de tes " + refTexte(M.reference) + " (au moins " + chiffre(M.reference.directMin) + ").",
+          p4 = transferer([S.g].concat(groupesDe(S.m).filter(function (g) { return g !== S.g; })), donneurs, S.m, M.libelle + " n'avance plus avec " + chiffre(M.direct) + " séries directes par semaine, moins que lors de tes " + refTexte(M.reference) + " (au moins " + chiffre(M.reference.directMin) + ").",
             function (x) { var D = parM[ctx.principal(x.gd.nom)]; return D.libelle + " progresse et garde de la marge : une de ses séries change de place, le total de ta semaine ne bouge pas."; });
         }
-        if (!p4) p4 = remplacer(S.g, S.m, constat) || nouvelleFourchette(S.g, S.m, constat);
-      } else p4 = nouvelleFourchette(S.g, S.m, constat + (M.verdict === "progresse" ? " Le reste du muscle avance." : "")) || remplacer(S.g, S.m, constat);
+        // Cause connue mais sans solution a volume et duree constants : on la dit, on ne propose pas une autre fourchette a la place.
+        if (!p4) { surveille.push(texteCause(S.m, ca) + (ca === "volume_bas" && S.effort === "non_mesure" ? ". Note ton RIR pour que le coach puisse aller plus loin" : "")); continue; }
+      } else if (ca === "volume_haut") { surveille.push(texteCause(S.m, ca)); continue; }
+      else if (tout) p4 = remplacer(S.g, S.m, constat) || nouvelleFourchette(S.g, S.m, constat);
+      else p4 = nouvelleFourchette(S.g, S.m, constat + (M.verdict === "progresse" ? " Le reste du muscle avance." : "")) || remplacer(S.g, S.m, constat);
       if (p4) return retenir(p4);
       surveille.push(S.g.nom + " stable : aucun changement utile sans toucher au volume ou à la durée");
     }

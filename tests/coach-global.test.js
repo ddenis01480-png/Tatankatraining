@@ -66,6 +66,12 @@ t('remplacement : exercice deja pratique et meilleur ; jamais un exercice inconn
   const r = go(s); assert.strictEqual(r.statut, 'proposition', r.message); assert.strictEqual(r.proposition.type, 'remplacer_exercice', r.message); assert.strictEqual(r.proposition.apres.exercice, 'Élévations latérales machine');
   const faits = new Set(s.flatMap(x => x.exercises.map(e => e.name))); assert.ok(faits.has(r.proposition.apres.exercice)); });
 
+t('correction 3 : volume sous la reference -> la serie d abord ; sans solution, la cause est dite, jamais une autre fourchette', () => {
+  const p = PROG(); p[1].exercises.slice(2).forEach(e => { e.sets = 2; }); const pp = o => histoire({ programmeA: n => n > 35 ? avecSeries({ [LAT[0]]: 5, [LAT[1]]: 5 }) : p, regles: o }); const r = go(pp(TOUT), p);
+  assert.strictEqual(r.proposition, null, r.message); assert.ok(/Épaules – côté : [\d,]+ séries directes par semaine, contre au moins/.test(r.detail), r.detail); assert.strictEqual(r.detail.split('Épaules – côté :').length, 2, 'phrase dite une seule fois'); });
+t('correction 3 : fatigue declaree et muscle en baisse -> recuperer d abord, aucune modification du programme', () => {
+  const p = avecSeries({ 'Rowing barre': 5, 'Tirage vertical unilatéral': 5, 'Curl barre EZ': 2 }), s = histoire({ programmeA: n => n > 35 ? avecSeries({ 'Rowing barre': 3, 'Tirage vertical unilatéral': 3 }) : p, regles: { 'Rowing barre': baisse(20), 'Tirage vertical unilatéral': baisse(20) } });
+  assert.ok(go(s, p).proposition); const r = go(s, p, { donnees: { fatigue: FAT(3) } }); assert.strictEqual(r.proposition, null, r.message); assert.ok(/récupère/.test(r.message)); });
 t('correction 2 : remplacement seulement par un mouvement du meme type (isolation / polyarticulaire, memes muscles secondaires)', () => {
   const p0 = PROG(); p0[1].exercises[2] = EX('Développé couché barre', 3); const pecs = { 'Pec deck (Butterfly)': bloque(42), 'Développé couché haltères': bloque(42) };
   const s = histoire({ programmeA: n => n > 60 ? p0 : PROG(), regles: pecs }), r = go(s); assert.strictEqual(r.statut, 'proposition', r.message); assert.ok(r.proposition.type !== 'remplacer_exercice' || r.proposition.cible.exercice === 'Développé couché haltères', r.message);
@@ -83,6 +89,7 @@ t('correction 2 : echange refuse s il fait travailler le meme muscle deux jours 
 t('correction 2 : jamais un exercice de Push dans une seance Pull', () => { const seul = () => { const p = PPL(); p[2].exercises.forEach(e => { e.sets = 4; }); return p; }, av = () => { const p = seul(), x = p[0].exercises[1]; p[0].exercises[1] = p[1].exercises[2]; p[1].exercises[2] = x; return p; };
   const r = jouerPPL({ 0: 0, 2: 1, 4: 2 }, seul, av); assert.ok(!r.proposition || r.proposition.type !== 'echanger_exercices', r.message); });
 
+t('correction 3 : frequence tombee, echange impossible -> la cause est dite, pas de nouvelle fourchette', () => { const r = jouerPPL({ 0: 0, 1: 2, 4: 1 }); assert.strictEqual(r.proposition, null, r.message); assert.ok(/Pectoraux : travaillé [\d,]+ fois par semaine, contre au moins/.test(r.detail), r.detail); });
 // Test de priorite du plan : plusieurs problemes le meme jour, retires un par un.
 t('priorite : fatigue generale > regression > stagnation la plus ancienne > une mauvaise seance > rien', () => {
   const P1 = avecSeries({ 'Rowing barre': 5, 'Tirage vertical unilatéral': 5, 'Curl barre EZ': 2 }), avant = n => n > 35 ? avecSeries({ 'Rowing barre': 3, 'Tirage vertical unilatéral': 3 }) : P1;
@@ -92,7 +99,8 @@ t('priorite : fatigue generale > regression > stagnation la plus ancienne > une 
   let r = jouer([dos, epaule, biceps, quad, tous]); assert.strictEqual(r.statut, 'fatigue', JSON.stringify([r.message, r.detail])); assert.strictEqual(r.proposition, null); assert.strictEqual(r.chargesEnPause, true);
   r = jouer([dos, epaule, biceps, quad]); assert.strictEqual(r.proposition && r.proposition.muscle, 'Dos', r.message);
   r = jouer([epaule, biceps, quad]); assert.strictEqual(r.proposition && r.proposition.cible.exercice, 'Élévations latérales haltères', r.message);
-  r = jouer([biceps, quad]); assert.strictEqual(r.proposition && r.proposition.cible.exercice, 'Curl marteau haltères', r.message);
+  r = jouer([biceps, quad]); assert.strictEqual(r.proposition, null, r.message); assert.ok(/Biceps : [\d,]+ séries directes par semaine, contre au moins/.test(r.detail), r.detail); // cause connue (volume de biceps reduit) : dite, jamais remplacee par une fourchette
+ 
   r = jouer([quad]); assert.strictEqual(r.proposition, null); r = jouer([]); assert.strictEqual(r.statut, 'programme_ok', JSON.stringify([r.message, r.detail])); });
 t('memes donnees dans un autre ordre : reponse identique ; donnees recues jamais modifiees', () => { const s = histoire({ regles: { 'Rowing barre': bloque(42) } }), p = PROG(), gel = JSON.stringify([s, p]); const a = go(s, p), b = go(s.slice().reverse(), p); assert.deepStrictEqual([b.message, b.proposition.id], [a.message, a.proposition.id]); assert.strictEqual(JSON.stringify([s, p]), gel); });
 
@@ -110,7 +118,7 @@ t('efficacite mesuree : efficace / sans effet, avec les chiffres avant et apres 
   const nul = go(apres(false), x.prog, { donnees: { decisions: x.dec } }); assert.strictEqual(nul.suivi[0].bilan.statut, 'sans_effet'); assert.strictEqual(nul.suivi[0].conseilAnnuler, true); assert.ok(!nul.proposition || !(nul.proposition.type === 'fourchette' && nul.proposition.cible.exercice === 'Rowing barre')); });
 t('changement de volume : bilan seulement apres 28 jours ; les deux muscles restent au calme', () => { const s = sousVolume(), r = go(s), le = AUJ + 'T23:00:00Z', x = accepter(r, PROG(), null, le); const b = go(s.concat(suite(x.prog, -1, 13).map(z => z)), x.prog, { donnees: { decisions: x.dec }, options: { maintenant: jourN(-14) } }); assert.strictEqual(b.suivi[0].bilan.statut, 'en_cours'); assert.ok(/4 semaines|suivi en cours/.test(b.suivi[0].texte)); assert.ok(!b.proposition || [r.proposition.muscle, r.proposition.muscleDonneur].indexOf(b.proposition.muscle) < 0); });
 t('jamais de derive : accepter tout, 12 fois de suite, garde le meme total de series et n allonge jamais la semaine', () => {
-  let prog = PROG(), dec = null, n = 0; const d0 = CE.dureeProgramme(prog), s0 = series(prog), base = sousVolume();
+  let prog = PROG(), dec = null, n = 0; const d0 = CE.dureeProgramme(prog), s0 = series(prog), base = histoire({ programmeA: n => n > 35 ? avecSeries({ [LAT[0]]: 5, [LAT[1]]: 5, 'Curl marteau haltères': 2, 'Pec deck (Butterfly)': 2, 'Leg extension machine': 6, 'Hack squat machine': 6, 'Leg curl assis machine': 2, 'Leg curl couché machine': 2 }) : PROG(), regles: Object.assign({ 'Leg extension machine': bloque(42), 'Hack squat machine': bloque(42) }, TOUT) });
   for (let i = 0; i < 12; i++) { const r = go(base, prog, { donnees: { decisions: dec }, options: { maintenant: AUJ } }); if (!r.proposition) { // on force la suite : decisions anciennes, seances inchangees
       if (!dec) break; Object.values(dec.decisions).forEach(d => { d.le = jourN(120 - i) + 'T00:00:00Z'; }); continue; }
     n++; const x = accepter(r, prog, dec, AUJ + 'T0' + (i % 10) + ':00:00Z'); prog = x.prog; dec = x.dec; const d = CE.dureeProgramme(prog); assert.strictEqual(series(prog), s0); assert.ok(d.totalSecondes <= d0.totalSecondes); d.seances.forEach((z, j) => assert.ok(z.secondes - d0.seances[j].secondes <= 60, z.nom)); }
