@@ -2380,13 +2380,13 @@
   // faites a la charge du jour, en meme nombre partout (une serie ajoutee ou retiree du programme n'est ni un progres ni une baisse).
   // Retour : null (pas assez de recul) ou { seances, depuis, charge, reps, capacite } ; reps et capacite (repetitions + RIR, si saisi partout)
   // = { avant, apres, debut, fin } par serie : 1re moitie, 2e moitie, ses 2 premieres seances, ses 2 dernieres ; plateau = debut reel si les resultats etaient deja les memes avant.
-  function lectureLongueV4(hist, fourchette, reprises) {
+  function lectureLongueV4(hist, fourchette, reprises, seancesMin) {
     var f = enFourchette(fourchette); if (f.type !== "reps") return null;
     var h = historiqueMemePlage(hist, f).filter(function (x) { return x.date && seriesValidesV4(x).length; }), n = h.length; if (n < V4.BLOCAGE_SEANCES) return null;
     var ch = function (x) { return mesuresSeance(seriesValidesV4(x)).chargeMax; }, c = ch(h[n - 1]), i = n - 1;
     var suivie = function (q) { return ch(h[q - 1]) === c && joursEntre(h[q - 1].date, h[q].date) <= V4.BLOCAGE_PAUSE_JOURS && !(reprises || []).some(function (d) { return d > h[q - 1].date && d <= h[q].date; }); };
     while (i > 0 && suivie(i)
-      && (n - i < V4.BLOCAGE_SEANCES || joursEntre(h[i].date, h[n - 1].date) < V4.BLOCAGE_JOURS)) i--;
+      && (n - i < (seancesMin || V4.BLOCAGE_SEANCES) || joursEntre(h[i].date, h[n - 1].date) < V4.BLOCAGE_JOURS)) i--;
     var b = h.slice(i).map(function (x) { return { date: x.date, series: seriesValidesV4(x).filter(function (st) { return st.charge === c; }) }; });
     var max = b.reduce(function (a, x) { return Math.max(a, x.series.length); }, 0);
     b = b.filter(function (x) { return x.series.length * 2 >= max; }); // seance ecourtee : non comparable
@@ -2406,7 +2406,12 @@
   // forcant plus n'est pas progresser), sinon repetitions. Series tres longues (20 et plus) : RIR difficile a estimer, les DEUX doivent etre plates.
   function blocageV4(hist, fourchette, reprises) {
     var L = lectureLongueV4(hist, fourchette, reprises); if (!L) return null;
-    var plat = function (x) { var g = x.apres - x.avant; return g <= V4.BLOCAGE_GAIN + 1e-9 && x.gainMedian <= V4.BLOCAGE_GAIN + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
+    // Exercice fait une fois par semaine : si 5 semaines ne suffisent pas a conclure, 8 seances permettent de lire le RIR, sans aucun gain tolere.
+    return plateauV4(L, V4.BLOCAGE_GAIN) || (L.seances < V4.BLOCAGE_SEANCES_RIR ? plateauV4(lectureLongueV4(hist, fourchette, reprises, V4.BLOCAGE_SEANCES_RIR), 0, true) : null);
+  }
+  function plateauV4(L, gainMax, complet) {
+    if (!L || (complet && L.seances < V4.BLOCAGE_SEANCES_RIR)) return null;
+    var plat = function (x) { var g = x.apres - x.avant; return g <= gainMax + 1e-9 && x.gainMedian <= V4.BLOCAGE_GAIN + 1e-9 && g >= -Math.max(V4.BLOCAGE_BAISSE, x.avant * V4.BLOCAGE_BAISSE_PCT) - 1e-9; };
     if (L.ecart > Math.max(V4.BLOCAGE_ECART, L.reps.avant * V4.BLOCAGE_ECART_PCT) + 1e-9) return null; // un creux puis une reprise n'est pas un plateau
     // Peu de seances (exercice fait une fois par semaine) : le RIR seul est trop imprecis, les repetitions doivent aussi etre plates.
     var deux = L.bas >= V4.BLOCAGE_RIR_REPS_MAX || L.seances < V4.BLOCAGE_SEANCES_RIR, x = L.capacite && !deux ? L.capacite : L.reps;
