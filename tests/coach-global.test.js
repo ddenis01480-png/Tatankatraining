@@ -68,7 +68,7 @@ t('remplacement : exercice deja pratique et meilleur ; jamais un exercice inconn
 
 t('correction 3 : volume sous la reference -> la serie d abord ; sans solution, la cause est dite, jamais une autre fourchette', () => {
   const p = PROG(); p[1].exercises.slice(2).forEach(e => { e.sets = 2; }); const pp = o => histoire({ programmeA: n => n > 35 ? avecSeries({ [LAT[0]]: 5, [LAT[1]]: 5 }) : p, regles: o }); const r = go(pp(TOUT), p);
-  assert.strictEqual(r.proposition, null, r.message); assert.ok(/Épaules – côté : [\d,]+ séries directes par semaine, contre au moins/.test(r.detail), r.detail); assert.strictEqual(r.detail.split('Épaules – côté :').length, 2, 'phrase dite une seule fois'); });
+  assert.strictEqual(r.proposition, null, r.message); assert.ok(/Épaules – côté : [\d,]+ séries directes par semaine, contre [\d,]+ d'habitude/.test(r.detail), r.detail); assert.strictEqual(r.detail.split('Épaules – côté :').length, 2, 'phrase dite une seule fois'); });
 t('correction 3 : fatigue declaree et muscle en baisse -> recuperer d abord, aucune modification du programme', () => {
   const p = avecSeries({ 'Rowing barre': 5, 'Tirage vertical unilatéral': 5, 'Curl barre EZ': 2 }), s = histoire({ programmeA: n => n > 35 ? avecSeries({ 'Rowing barre': 3, 'Tirage vertical unilatéral': 3 }) : p, regles: { 'Rowing barre': baisse(20), 'Tirage vertical unilatéral': baisse(20) } });
   assert.ok(go(s, p).proposition); const r = go(s, p, { donnees: { fatigue: FAT(3) } }); assert.strictEqual(r.proposition, null, r.message); assert.ok(/récupère/.test(r.message)); });
@@ -89,7 +89,7 @@ t('correction 2 : echange refuse s il fait travailler le meme muscle deux jours 
 t('correction 2 : jamais un exercice de Push dans une seance Pull', () => { const seul = () => { const p = PPL(); p[2].exercises.forEach(e => { e.sets = 4; }); return p; }, av = () => { const p = seul(), x = p[0].exercises[1]; p[0].exercises[1] = p[1].exercises[2]; p[1].exercises[2] = x; return p; };
   const r = jouerPPL({ 0: 0, 2: 1, 4: 2 }, seul, av); assert.ok(!r.proposition || r.proposition.type !== 'echanger_exercices', r.message); });
 
-t('correction 3 : frequence tombee, echange impossible -> la cause est dite, pas de nouvelle fourchette', () => { const r = jouerPPL({ 0: 0, 1: 2, 4: 1 }); assert.strictEqual(r.proposition, null, r.message); assert.ok(/Pectoraux : travaillé [\d,]+ fois par semaine, contre au moins/.test(r.detail), r.detail); });
+t('correction 3 : frequence tombee, echange impossible -> la cause est dite, pas de nouvelle fourchette', () => { const r = jouerPPL({ 0: 0, 1: 2, 4: 1 }); assert.strictEqual(r.proposition, null, r.message); assert.ok(/Pectoraux : travaillé [\d,]+ fois par semaine, contre [\d,]+ d'habitude/.test(r.detail), r.detail); });
 // Test de priorite du plan : plusieurs problemes le meme jour, retires un par un.
 t('priorite : fatigue generale > regression > stagnation la plus ancienne > une mauvaise seance > rien', () => {
   const P1 = avecSeries({ 'Rowing barre': 5, 'Tirage vertical unilatéral': 5, 'Curl barre EZ': 2 }), avant = n => n > 35 ? avecSeries({ 'Rowing barre': 3, 'Tirage vertical unilatéral': 3 }) : P1;
@@ -99,7 +99,7 @@ t('priorite : fatigue generale > regression > stagnation la plus ancienne > une 
   let r = jouer([dos, epaule, biceps, quad, tous]); assert.strictEqual(r.statut, 'fatigue', JSON.stringify([r.message, r.detail])); assert.strictEqual(r.proposition, null); assert.strictEqual(r.chargesEnPause, true);
   r = jouer([dos, epaule, biceps, quad]); assert.strictEqual(r.proposition && r.proposition.muscle, 'Dos', r.message);
   r = jouer([epaule, biceps, quad]); assert.strictEqual(r.proposition && r.proposition.cible.exercice, 'Élévations latérales haltères', r.message);
-  r = jouer([biceps, quad]); assert.strictEqual(r.proposition, null, r.message); assert.ok(/Biceps : [\d,]+ séries directes par semaine, contre au moins/.test(r.detail), r.detail); // cause connue (volume de biceps reduit) : dite, jamais remplacee par une fourchette
+  r = jouer([biceps, quad]); assert.strictEqual(r.proposition, null, r.message); assert.ok(/Biceps : [\d,]+ séries directes par semaine, contre [\d,]+ d'habitude/.test(r.detail), r.detail); // cause connue (volume de biceps reduit) : dite, jamais remplacee par une fourchette
  
   r = jouer([quad]); assert.strictEqual(r.proposition, null); r = jouer([]); assert.strictEqual(r.statut, 'programme_ok', JSON.stringify([r.message, r.detail])); });
 t('memes donnees dans un autre ordre : reponse identique ; donnees recues jamais modifiees', () => { const s = histoire({ regles: { 'Rowing barre': bloque(42) } }), p = PROG(), gel = JSON.stringify([s, p]); const a = go(s, p), b = go(s.slice().reverse(), p); assert.deepStrictEqual([b.message, b.proposition.id], [a.message, a.proposition.id]); assert.strictEqual(JSON.stringify([s, p]), gel); });

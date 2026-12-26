@@ -28,6 +28,7 @@
     ECHECS_VOLUME: 1, ECHECS_EXERCICE: 2, // echecs au-dela desquels une solution n'est plus proposee sur le meme muscle
     BILAN_ABANDON_JOURS: 84,    // au-dela, sans assez de donnees : « non mesurable »
     MARGE_FREQUENCE: 0.5,       // ecart de frequence pris en compte a partir d'une demi-seance par semaine
+    MARGE_HABITUEL: 2,          // volume direct sous le niveau habituel des periodes de progression
     MARGE_VOLUME: 1,            // ecart de volume pris en compte seulement a partir d'une serie par semaine
     TOLERANCE_SEANCE_S: 60,
     FENETRES_ELARGIES: [42, 56],
@@ -302,28 +303,28 @@
     var causeDe = function (m) {
       var M = parM[m], R = M.reference; if (!R) return null;
       if (echecs(VOLUME, m).length) return null; // deja traitee, sans resultat : ce n'etait pas la bonne cause
-      if (R.frequenceMin - M.frequence >= REGLES.MARGE_FREQUENCE) return "frequence";
+      if (R.frequenceHabituelle - M.frequence >= REGLES.MARGE_FREQUENCE) return "frequence";
       if (M.evolutionVolume === "hausse" && M.direct + M.indirect - R.totalMax >= REGLES.MARGE_VOLUME) return "volume_haut";
-      return R.directMin - M.direct >= REGLES.MARGE_VOLUME ? "volume_bas" : null;
+      return R.directMin - M.direct >= REGLES.MARGE_VOLUME || R.directHabituel - M.direct >= REGLES.MARGE_HABITUEL ? "volume_bas" : null;
     };
     var texteCause = function (m, c) {
       var M = parM[m], R = M.reference;
-      return c === "frequence" ? M.libelle + " : travaillé " + chiffre(M.frequence) + " fois par semaine, contre au moins " + chiffre(R.frequenceMin) + " quand il progressait. Retrouve d'abord ce rythme"
+      return c === "frequence" ? M.libelle + " : travaillé " + chiffre(M.frequence) + " fois par semaine, contre " + chiffre(R.frequenceHabituelle) + " d'habitude quand il progressait. Retrouve d'abord ce rythme"
         : c === "volume_haut" ? M.libelle + " n'avance plus alors que son volume a augmenté (" + chiffre(M.direct + M.indirect) + " séries par semaine, " + chiffre(R.totalMax) + " au plus quand il progressait) : c'est la première piste, avant tout autre changement"
-        : M.libelle + " : " + chiffre(M.direct) + " séries directes par semaine, contre au moins " + chiffre(R.directMin) + " quand il progressait. C'est la première piste, avant tout autre changement";
+        : M.libelle + " : " + chiffre(M.direct) + " séries directes par semaine, contre " + chiffre(R.directHabituel) + " d'habitude quand il progressait. C'est la première piste, avant tout autre changement";
     };
     // Tout le muscle dans une seule seance : un de ses exercices change de seance avec un exercice d'un muscle qui progresse.
     var repartir = function (m, raison) {
       if (epuise("echanger_exercices", m)) return null;
       var M = parM[m], gs = groupesDe(m), rs = {}; gs.forEach(function (g) { g.occurrences.forEach(function (o) { rs[String(o.routineId)] = true; }); });
-      if (Object.keys(rs).length !== 1 || gs.length < 2 || !M.reference || !(M.frequence < M.reference.frequenceMin)) return null;
+      if (Object.keys(rs).length !== 1 || gs.length < 2 || !M.reference || !(M.reference.frequenceHabituelle - M.frequence >= REGLES.MARGE_FREQUENCE)) return null;
       var c = []; gs.slice().reverse().forEach(function (g) { if (!libre(g.nom) || echoue("echanger_exercices", g.nom)) return; var o = g.occurrences[0];
         ctx.groupes.forEach(function (y) { var my = ctx.principal(y.nom); if (!my || my === m || !parM[my] || parM[my].verdict !== "progresse" || calme[my] || !libre(y.nom)) return;
           y.occurrences.forEach(function (oy) { if (!rs[String(oy.routineId)] && oy.series === o.series) c.push({ g: g, o: o, y: y, oy: oy, my: my }); }); }); });
       for (var i = 0; i < c.length; i++) { var x = c[i], p = valider({ type: "echanger_exercices", muscle: m, muscleDonneur: x.my, cible: cibleDe(x.g, [x.o]), avant: { routineId: x.o.routineId, routineNom: x.o.routineNom }, mesureAvant: mesureAvant(x.g),
         apres: { routineId: x.oy.routineId, routineNom: x.oy.routineNom, echange: { exercice: x.y.nom, fourchette: T(x.y.fourchette), routineId: x.oy.routineId, index: x.oy.index } },
         titre: "Échanger " + x.g.nom + " (« " + x.o.routineNom + " ») et " + x.y.nom + " (« " + x.oy.routineNom + " »)",
-        raison: raison + " Tout son travail est dans une seule séance (" + chiffre(M.frequence) + " fois par semaine, au moins " + chiffre(M.reference.frequenceMin) + " quand il progressait). L'échange le répartit sur deux séances." }); if (p && coherent(p, x)) return p; }
+        raison: raison + " Tout son travail est dans une seule séance (" + chiffre(M.frequence) + " fois par semaine, " + chiffre(M.reference.frequenceHabituelle) + " d'habitude quand il progressait). L'échange le répartit sur deux séances." }); if (p && coherent(p, x)) return p; }
       return null;
     };
     var refTexte = function (R) { return pluriel(R.periodes, "période") + " de 4 semaines où il progressait"; };
@@ -388,7 +389,7 @@
         if (ca === "frequence") p4 = repartir(S.m, M.libelle + " n'avance plus. " + constat);
         else if (S.effort === "conforme" && M.indirect <= M.direct) {
           var donneurs = ctx.groupes.filter(function (g) { var md = ctx.principal(g.nom), D = md && parM[md]; return D && md !== S.m && !calme[md] && D.verdict === "progresse" && !D.elargi && D.reference && D.direct - 1 >= D.reference.directMin; });
-          p4 = transferer([S.g].concat(groupesDe(S.m).filter(function (g) { return g !== S.g; })), donneurs, S.m, M.libelle + " n'avance plus avec " + chiffre(M.direct) + " séries directes par semaine, moins que lors de tes " + refTexte(M.reference) + " (au moins " + chiffre(M.reference.directMin) + ").",
+          p4 = transferer([S.g].concat(groupesDe(S.m).filter(function (g) { return g !== S.g; })), donneurs, S.m, M.libelle + " n'avance plus avec " + chiffre(M.direct) + " séries directes par semaine, moins que lors de tes " + refTexte(M.reference) + " (" + chiffre(M.reference.directHabituel) + " d'habitude).",
             function (x) { var D = parM[ctx.principal(x.gd.nom)]; return D.libelle + " progresse et garde de la marge : une de ses séries change de place, le total de ta semaine ne bouge pas."; });
         }
         // Cause connue mais sans solution a volume et duree constants : on la dit, on ne propose pas une autre fourchette a la place.

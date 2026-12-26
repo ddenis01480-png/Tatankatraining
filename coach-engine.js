@@ -1869,12 +1869,15 @@
     GROUPES.forEach(function (m) { var ps = ref[m].periodes, r = ref[m]; r.n = ps.length; if (!ps.length) return;
       var d = ps.map(function (p) { return p.direct; }), t = ps.map(function (p) { return round1(p.direct + p.indirect); }), f = ps.map(function (p) { return p.frequence; });
       r.directMin = Math.min.apply(null, d); r.directMax = Math.max.apply(null, d); r.totalMax = Math.max.apply(null, t); r.frequenceMin = Math.min.apply(null, f);
+      // Niveau habituel (mediane) : les periodes a cheval sur un changement de programme tirent le minimum vers le bas, pas la mediane.
+      var med = function (l) { var v = l.slice().sort(function (p, q) { return p - q; }), q = v.length >> 1; return round1(v.length % 2 ? v[q] : (v[q - 1] + v[q]) / 2); };
+      r.directHabituel = med(d); r.frequenceHabituelle = med(f);
       r.du = ps[ps.length - 1].du; r.au = ps[0].au; });
     return ref;
   }
   // Volume adapte / insuffisant / excessif / indetermine, compare a la reference du muscle (jamais a un seuil universel).
   function etatVolume(m, ref, fat, vol) {
-    var r = ref[m.muscle], o = { etat: "indetermine", raison: null, reference: r.n ? { periodes: r.n, du: r.du, au: r.au, directMin: r.directMin, directMax: r.directMax, totalMax: r.totalMax, frequenceMin: r.frequenceMin } : null };
+    var r = ref[m.muscle], o = { etat: "indetermine", raison: null, reference: r.n ? { periodes: r.n, du: r.du, au: r.au, directMin: r.directMin, directMax: r.directMax, totalMax: r.totalMax, frequenceMin: r.frequenceMin, directHabituel: r.directHabituel, frequenceHabituelle: r.frequenceHabituelle } : null };
     if (m.etat === "progression") { o.etat = "adapte"; return o; }
     if (["stagnation", "irregulier", "regression"].indexOf(m.etat) === -1) { o.raison = m.etat; return o; }
     if (!r.n) { o.raison = "aucune_periode_de_progression_connue"; return o; }
