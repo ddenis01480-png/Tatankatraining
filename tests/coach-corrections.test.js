@@ -64,5 +64,28 @@ t('B : « RIR faible » seulement si la V4 juge l effort trop dur ; V1 inchangee
   assert.ok(!/RIR faible/.test(ui.coachConseilAffichage(c, { v4: true, effort: 'conforme' }).msg)); assert.ok(/RIR faible/.test(ui.coachConseilAffichage(c, { v4: true, effort: 'difficile' }).msg)); assert.ok(/RIR faible/.test(ui.coachConseilAffichage(c).msg));
   assert.ok(!/Aucune autre modification/.test(fs.readFileSync(require('path').join(__dirname, '..', 'coach-arbitre.js'), 'utf8')));
 });
+
+// ── Lot C : vraie stagnation, avec les variations normales d'une repetition ──
+const hist = (l, pas, w) => l.map((r, i) => S(Array.isArray(pas) ? pas[i] : i * pas, 1, '8-12', w ? w[i] : 30, r.slice(0, 3), r.length > 3 ? r.slice(3) : null)), bloc = ses => CE.blocageV4(CE.historiqueExercice(CE.normaliserSeances(ses, {}), EX), '8-12');
+const VAR = [[10, 10, 10, 2, 1, 1], [10, 10, 9, 2, 1, 1], [10, 10, 10, 2, 1, 1], [10, 10, 9, 2, 1, 1], [10, 10, 10, 2, 1, 1], [10, 9, 10, 2, 1, 1], [10, 10, 10, 2, 1, 1], [10, 10, 9, 2, 1, 1]];
+t('C : bloque depuis 5 semaines avec ±1 repetition -> stagnation, muscle « stagne », proposition a volume constant', () => {
+  const ses = hist(VAR, 5), r = v4(ses, [R(1, '8-12')], 36), e = r.base.exercices[0]; assert.strictEqual(e.etat, 'stagnation'); assert.strictEqual(e.blocage.seances, 8); assert.ok(/pas de vraie progression/.test(r.base.v4.exercices[0].conseil));
+  assert.strictEqual(r.g.muscles.find(m => m.muscle === 'Pectoraux').verdict, 'stagne'); assert.strictEqual(r.g.statut, 'proposition'); assert.strictEqual(r.g.proposition.type, 'fourchette');
+  const ap = CE.appliquerProposition([R(1, '8-12')], r.g.proposition, {}); assert.strictEqual(ARB.totalSeries(CE, ap.routines), 3); assert.ok(CE.comparerDurees([R(1, '8-12')], ap.routines, 60).ok);
+});
+t('C : repetitions gagnees seulement en forcant plus (RIR qui baisse) -> bloque ; sans RIR, on ne juge que les repetitions', () => {
+  const l = [[8, 8, 8, 4, 4, 4], [8, 8, 9, 4, 4, 3], [8, 9, 9, 4, 3, 3], [9, 9, 9, 3, 3, 3], [9, 9, 10, 3, 3, 2], [9, 10, 10, 3, 2, 2], [10, 10, 10, 2, 2, 2]]; assert.ok(bloc(hist(l, 6))); assert.strictEqual(bloc(hist(l.map(x => x.slice(0, 3)), 6)), null);
+});
+t('C : jamais bloque quand ca progresse, meme lentement, ni avant 6 seances et 5 semaines', () => {
+  assert.strictEqual(bloc(hist([[8, 8, 8], [8, 8, 9], [8, 9, 8], [9, 9, 9], [9, 9, 9], [9, 9, 10], [9, 10, 10], [10, 10, 9]], 5)), null);
+  assert.strictEqual(bloc(hist(VAR.slice(0, 5), 9)), null); assert.strictEqual(bloc(hist(VAR, 4)), null);
+});
+t('C : charge augmentee, pause de plus de 14 jours, vraie baisse : pas une stagnation', () => {
+  assert.strictEqual(bloc(hist(VAR, 5, [27.5, 27.5, 27.5, 27.5, 30, 30, 30, 30])), null); assert.strictEqual(bloc(hist(VAR, [0, 5, 10, 15, 36, 41, 46, 51])), null);
+  assert.strictEqual(bloc(hist([[10, 10, 10], [10, 10, 10], [10, 10, 9], [9, 9, 9], [9, 9, 8], [8, 8, 8], [8, 8, 8], [8, 8, 7]], 5)), null);
+});
+t('C : haut de fourchette atteint -> il manque une charge, pas un changement de programme', () => {
+  const r = v4(hist(VAR.map(() => [12, 12, 12, 2, 1, 1]), 5), [R(1, '8-12')], 36); assert.strictEqual(r.base.exercices[0].blocage, undefined); assert.notStrictEqual(r.g.statut, 'proposition');
+});
 module.exports = { t, S, R, J, v4, EX };
 process.on('exit', () => { console.log('\n' + ok + '/' + n + ' tests passes'); if (ok !== n) process.exitCode = 1; });

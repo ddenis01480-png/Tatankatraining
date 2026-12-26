@@ -145,6 +145,9 @@
           o.fenetre = REGLES.FENETRES_ELARGIES[i]; o.elargi = true; o.verdict = p.tendance === "hausse" ? "progresse" : p.tendance === "stable" ? "ralentit" : "a_surveiller";
           o.compte = { progressions: p.compte.progression, stables: p.compte.stable, baisses: p.compte.regression, total: p.compte.fiables }; break; }
       }
+      // Exercices bloques (5 semaines sans vraie progression) : la moitie ou plus des exercices lisibles du muscle = il stagne ; sinon, il ne peut pas « progresser » pleinement.
+      var lus = exos.filter(function (e) { return ["progression", "progression_rapide", "stagnation", "regression", "baisse_a_confirmer", "plafond"].indexOf(e.etat) >= 0; }), bloques = lus.filter(function (e) { return e.blocage; });
+      if (bloques.length && ["progresse", "ralentit", "a_surveiller"].indexOf(o.verdict) >= 0) { if (bloques.length * 2 >= lus.length) o.verdict = "stagne"; else if (o.verdict === "progresse") o.verdict = "ralentit"; }
       // Stimulation : toujours par rapport a TA reference (periodes ou ce muscle progressait), jamais a une moyenne generale.
       var RV = M.volume.reference, enPlus = RV ? M.directParSemaine + M.indirectParSemaine - RV.totalMax : 0, enMoins = RV ? RV.directMin - M.directParSemaine : 0;
       o.volumeEnHausse = M.volume.etat === "excessif" && !(enPlus >= REGLES.MARGE_VOLUME) && M.volume.raison === "volume_en_hausse_recente";
@@ -300,8 +303,9 @@
       var m = ctx.principal(g.nom); if (!m || !libre(g.nom)) return; var e = base.exercices.filter(function (x) { return x.exercice === g.nom && T(x.fourchette) === T(g.fourchette); })[0]; if (!e || e.etat !== "stagnation") return;
       var d = diagV4[g.nom + "|" + T(g.fourchette)]; if (d && (d.phase === "haut_atteint" || d.phase === "reprise")) return; // il manque une charge, pas un changement de programme
       if (g.occurrences.some(function (o) { var rt = routines.filter(function (x) { return x && String(x.id) === String(o.routineId); })[0]; return rt && rt.exercises[o.index].fourchetteOrigine; })) return; // prolongation V4 en cours
-      var cs = comparaisons(CE, ctx.hist(g.nom), g.fourchette, g.nom, null, 12), n = 0; while (n < cs.length && cs[n].resultat === "stable" && cs[n].memeCharge) n++; // une charge changee remet le compteur a zero : repartir en bas de fourchette est normal if (n < REGLES.STABLES) return;
-      stags.push({ g: g, m: m, n: n, depuis: cs[n - 1].precedente, effort: effortRecent(CE, ctx.hist(g.nom), g.fourchette) });
+      var cs = comparaisons(CE, ctx.hist(g.nom), g.fourchette, g.nom, null, 12), n = 0; while (n < cs.length && cs[n].resultat === "stable" && cs[n].memeCharge) n++;
+      if (!e.blocage && n < REGLES.STABLES) return; // une charge changee remet le compteur a zero : repartir en bas de fourchette est normal
+      stags.push({ g: g, m: m, n: n, bloc: e.blocage || null, depuis: e.blocage ? e.blocage.depuis : cs[n - 1].precedente, effort: effortRecent(CE, ctx.hist(g.nom), g.fourchette) });
     });
     stags.sort(function (a, b) { return a.depuis < b.depuis ? -1 : a.depuis > b.depuis ? 1 : a.g.nom < b.g.nom ? -1 : 1; });
     for (var s = 0; s < stags.length; s++) {
@@ -309,10 +313,10 @@
       if (calme[S.m]) { surveille.push(S.g.nom + " stable, " + (calme[S.m] === "refus" ? "tu as préféré ne rien changer pour l'instant" : "changement récent à laisser agir")); continue; }
       if (S.effort === "facile") { effort.push(S.g.nom); continue; }
       if (S.effort === "monte") { surveille.push(S.g.nom + " : mêmes résultats avec de moins en moins de marge, la fatigue monte peut-être"); continue; }
-      if (S.effort === "difficile") { surveille.push(S.g.nom + " stable, mais tu forces plus que prévu : vise d'abord le RIR prévu"); continue; }
-      if (S.effort === "non_mesure" && S.n < REGLES.STABLES_SANS_RIR) { surveille.push(S.g.nom + " stable : effort non mesuré, une séance de plus pour confirmer"); continue; }
+      if (S.effort === "difficile" && !S.bloc) { surveille.push(S.g.nom + " stable, mais tu forces plus que prévu : vise d'abord le RIR prévu"); continue; }
+      if (S.effort === "non_mesure" && !S.bloc && S.n < REGLES.STABLES_SANS_RIR) { surveille.push(S.g.nom + " stable : effort non mesuré, une séance de plus pour confirmer"); continue; }
       if (fatigueDeclaree) { surveille.push(S.g.nom + " stable, mais tu as déclaré une fatigue élevée : récupère d'abord"); continue; }
-      var constat = "Aucun progrès sur " + S.n + " comparaisons de suite en " + T(S.g.fourchette) + " (depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ")" + (S.effort === "conforme" ? ", effort conforme." : "."), p4 = null;
+      var constat = S.bloc ? S.bloc.seances + " séances à " + chiffre(S.bloc.charge) + " kg en " + T(S.g.fourchette) + " depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ", sans vraie progression." : "Aucun progrès sur " + S.n + " comparaisons de suite en " + T(S.g.fourchette) + " (depuis le " + S.depuis.slice(8, 10) + "/" + S.depuis.slice(5, 7) + ")" + (S.effort === "conforme" ? ", effort conforme." : "."), p4 = null;
       if (tout) {
         p4 = repartir(S.m, M.libelle + " stagne. " + constat);
         if (!p4 && M.stimulation === "sous_stimule" && S.effort === "conforme" && M.indirect <= M.direct) {
