@@ -1024,13 +1024,15 @@ function getProgressionTip(lastSets, sessions, exName, repsTarget, seriesPrevues
   if (CE && typeof _coachV4Actif === "function" && _coachV4Actif()) {
     const o = { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, seriesDuProgramme: true, exercice: exName, chargeAcceptee: chargeAcceptee };
     if (Array.isArray(lastSets) && lastSets.length && !coachReferenceSeance(sessions, exName, repsTarget || "8-12").sets.length) o.dernieresSeries = lastSets;
-    const c = CE.conseilProgression(coachHistorique(CE, sessions, exName), o);
+    const hE = coachHistorique(CE, sessions, exName), fE = CE.lireFourchette(repsTarget || "8-12"), dE = CE.historiqueMemePlage(hE, fE).filter(h => CE.mesuresSeance(h.series).seriesValides > 0).slice(-1)[0];
+    const affV4 = { v4: true, effort: dE ? CE.lectureSeanceV4(dE, fE).effort : null };
+    const c = CE.conseilProgression(hE, o);
     // Baisse ou « consolide » : c'est la V4 qui parle. Le conseil +1 repetition reste, et v4Remplace dit quoi afficher (voir la carte d'exercice).
     if (c && (c.action === "reduire_charge" || c.action === "consolider")) {
-      const tip = coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), { ...o, sansDiagnostic: true }), { v4: true });
+      const tip = coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), { ...o, sansDiagnostic: true }), affV4);
       return tip ? { ...tip, v4Remplace: c.action, ancien: coachConseilAffichage(c) } : coachConseilAffichage(c);
     }
-    return coachConseilAffichage(c, { v4: true });
+    return coachConseilAffichage(c, affV4);
   }
   if (CE) return coachConseilAffichage(CE.conseilProgression(coachHistorique(CE, sessions, exName), { fourchette: repsTarget || "", seriesPrevues: seriesPrevues, exercice: exName, chargeAcceptee: chargeAcceptee }));
   if (!lastSets || lastSets.length === 0) return null;
@@ -1298,6 +1300,7 @@ function coachA(kg, unite) { return unite === "conventionnelle" || unite === "po
 // Affichage d'un conseil du moteur : memes textes, couleurs et icones que le V1.
 function coachConseilAffichage(c, opts) {
   if (!c) return null;
+  if (opts && opts.v4 && c.rir && c.rir.note === "prudence" && opts.effort !== "difficile") c = { ...c, rir: { ...c.rir, note: null } }; // le RIR prevu par la V4 est respecte : pas d'alerte
   if (opts && opts.v4 && c.action === "augmenter_charge" && !c.chargeConventionnelle) return { color: "#00C853", icon: "+", msg: "✓ HAUT DE FOURCHETTE atteint à " + c.charge + "kg", v4Haut: true };
   const note = c.rir && c.rir.note === "pousser" ? " · RIR élevé → pousse plus fort" : c.rir && c.rir.note === "prudence" ? " · RIR faible → sois prudent" : "";
   // 0.19.0 : seance qui suit une hausse de charge : simple information, jamais un blocage.
@@ -2986,6 +2989,7 @@ function SessionTab({ sessions, setSessions, activeRoutine, setActiveRoutine, ro
                 if (!vx) tip = tip.ancien; // exercice que la V4 ne suit pas : conseil habituel
                 else if (tip.v4Remplace === "reduire_charge" && !vx.diag.enEssai) tip = { color: "#FFC107", icon: "!", msg: vx.diag.conseil };
               }
+              tip = conseilFatigueSeance(coachEngine(), propsCoachSeance, ex.name, ex.repsTarget, ex.chargeAcceptee) || tip;
               if (!tip && !choix) return null;
               return (<>
                 {choix && <div style={{ fontSize: 11, color: choix.ok ? "#4CAF50" : "#FFC107", fontWeight: 700, marginBottom: 6, lineHeight: 1.4 }}>{choix.ok ? "✓ " : "! "}{choix.texte}</div>}
@@ -3509,8 +3513,10 @@ function avecCoachGlobal(CE, res, donnees) {
     const g = ARB.arbitrer(CE, donnees, Object.assign({ normaliserNom: cleExercice, base: res, maintenant: res.aujourdhui }, optionsMuscles(CE)));
     const remplacees = (g.proposition && g.proposition.remplaceCharge) || [];
     const propositions = res.propositions.filter(p => ARB.TYPES_PROGRAMME.indexOf(p.type) < 0 && remplacees.indexOf(p.cible.exercice) < 0
-      && !(g.chargesEnPause && (p.type === "fourchette_temporaire" || p.apres.charge > p.avant.charge)));
-    return { ...res, propositions: propositions, sansSolution: [], global: g };
+      && !(g.chargesEnPause && (g.fatigueGenerale || p.type === "fourchette_temporaire" || p.apres.charge > p.avant.charge)));
+    // Fatigue : le conseil de chaque exercice (accueil, seance, fin de seance, progression) dit la meme chose que l'accueil.
+    const v4 = g.chargesEnPause && res.v4 ? { ...res.v4, exercices: res.v4.exercices.map(d => d.lecture && d.lecture.n ? { ...d, conseilFatigue: true, conseil: (g.fatigueGenerale ? "Fatigue générale" : "Fatigue élevée déclarée") + " : garde " + CE.chiffre(d.lecture.charge) + " kg, sans chercher de répétition en plus." + (g.fatigueGenerale ? " Arrête chaque série avec 1 à 2 répétitions de plus en réserve." : "") } : d) } : res.v4;
+    return { ...res, v4: v4, propositions: propositions, sansSolution: [], global: g };
   } catch (e) { console.warn("[coach] global", e && e.message); return res; }
 }
 // Calcul des propositions du coach : UNE seule fonction pour l'accueil et pour la seance (memes options, memes resultats).
@@ -3547,6 +3553,11 @@ function voixV4(CE, res, exName, repsTarget) {
   const nom = cleExercice(exName), f = CE.lireFourchette(repsTarget || "8-12"), meme = t => { const g = CE.lireFourchette(t || ""); return g.min === f.min && g.max === f.max; };
   const diag = res.v4.exercices.find(x => x && x.exercice === nom && x.lecture && x.conseil && meme(x.fourchette)); if (!diag) return null;
   return { diag: diag, prop: (res.propositions || []).find(p => p && p.cible && p.cible.exercice === nom && meme(p.cible.fourchette)) || null };
+}
+// Fatigue generale ou declaree : en seance, le meme message que l'accueil remplace « +1 repetition » (sauf charge que tu viens d'accepter).
+function conseilFatigueSeance(CE, res, exName, repsTarget, chargeAcceptee) {
+  if (chargeAcceptee || !res || !res.global || !res.global.chargesEnPause) return null;
+  const vx = voixV4(CE, res, exName, repsTarget); return vx && vx.diag.conseilFatigue ? { color: "#FFC107", icon: "!", msg: vx.diag.conseil } : null;
 }
 // Diagnostic affiche (fin de seance, Progression) reecrit avec la voix de la V4 : le constat reste, le conseil vient de la V4.
 function diagnosticVoixV4(d, vx) {
@@ -3860,7 +3871,7 @@ function actionsCoach(res, decisions) {
 function enteteAccueil(G, A) {
   const n = A.charges.length, charges = n ? pluriel1(n, "charge") + " à valider." : "";
   if (G.statut === "proposition") return { titre: "J'ai une adaptation à te proposer.", texte: n ? (n + 1) + " réponses attendues : 1 pour ton programme, " + n + " pour tes charges." : "Une action est nécessaire : accepte ou refuse." };
-  if (G.statut === "essai") return { titre: "Changement à l'essai.", texte: "Entraîne-toi normalement, je mesure le résultat." + (charges ? " " + charges : "") };
+  if (G.statut === "essai") return { titre: "Changement à l'essai.", texte: (G.fatigueDeclaree ? "Tu as déclaré une fatigue élevée : garde tes charges, sans forcer." : "Entraîne-toi normalement, je mesure le résultat.") + (charges ? " " + charges : "") };
   if (G.statut === "donnees_insuffisantes") return { titre: "J'apprends à te connaître.", texte: G.message };
   return { titre: G.message, texte: charges ? charges : ["effort", "fatigue"].indexOf(G.statut) >= 0 ? "Un conseil pour toi, ton programme ne change pas." : G.detail };
 }

@@ -1981,7 +1981,9 @@
       var c = { principal: principalDe(g.nom) }, e = etatExerciceProgramme(histDe(g.nom), g.fourchette, g.nom, aujourdhui);
       e.exercice = g.nom; e.muscle = c.principal; e.enEssai = !!enEssai[g.nom]; etats.push(e);
       var a4 = options.v4 ? analyseExerciceV4(histDe(g.nom), g.fourchette, exRoutineDe(g), aujourdhui) : null;
-      if (a4) { a4.diagnostic.exercice = g.nom; a4.diagnostic.enEssai = e.enEssai; a4.diagnostic.bilan = bilanV4De(g); diagsV4.push(a4.diagnostic); }
+      if (a4) { a4.diagnostic.exercice = g.nom; a4.diagnostic.enEssai = e.enEssai; a4.diagnostic.bilan = bilanV4De(g); diagsV4.push(a4.diagnostic);
+        var suite = { stagnation: "résultats stables, sans progrès pour l'instant.", regression: "résultats en baisse sur tes dernières séances.", baisse_a_confirmer: "légère baisse, à confirmer à ta prochaine séance." }[e.etat];
+        if (a4.diagnostic.parDefaut && suite) a4.diagnostic.conseil = a4.diagnostic.conseil.replace("progression normale.", suite); }
       if (e.enEssai || !c.principal) return;
       var seriesAvant = seriesMax(g), fT = texteFourchette(g.fourchette);
       var cible = { exercice: g.nom, fourchette: fT, occurrences: occ(g) };
@@ -2339,6 +2341,7 @@
     diag.conseil = (manque ? manque + " " : "") + (L.progressionApparente ? "Tu as gagné des répétitions en forçant davantage, pas en étant plus fort. Rien à changer pour l'instant."
       : L.tendance === "hausse" ? "Force en hausse sur la plupart des séries." : L.tendance === "baisse" ? "Capacité en baisse sur la plupart des séries : à surveiller."
       : L.tendance === "incertaine" ? "Évolution incertaine : des séries montent, d'autres baissent." : "Garde " + chiffre(ch) + " kg : progression normale.");
+    diag.parDefaut = !L.progressionApparente && ["hausse", "baisse", "incertaine"].indexOf(L.tendance) < 0; // phrase accordee ensuite avec l'etat reel de l'exercice
     return { diagnostic: diag, decision: null, baissePossible: { charge: ch, charges: charges, tendance: L.tendance, mesurable: L.mesurable } };
   }
   // Baisse V4 (quand la regle de « baisse confirmee » existante se declenche) : -5 % vers la charge connue la plus proche en

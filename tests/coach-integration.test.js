@@ -53,8 +53,8 @@ t('index.html n\'appelle que des fonctions de LECTURE du moteur (aucune ecriture
   assert.ok(!/localStorage|fetch\(|supabase|KEYS|it3_sessions|it3_routines/.test(E.synchroniserClassements.toString()), 'synchroniserClassements : aucun acces direct');
   ['choisirClassement', 'classementsMoteur', 'fusionnerClassements'].forEach(f => assert.ok(!/localStorage|save\(|fetch\(/.test(E[f].toString()), f + ' : aucune ecriture'));
   // Nouvel accueil : trois mesures en LECTURE (bilan 14 jours, comparaisons par semaine, duree estimee), sans aucune ecriture.
-  allowed.push('bilanEntrainement', 'performanceMuscles', 'dureeProgramme');
-  ['bilanEntrainement', 'performanceMuscles', 'dureeProgramme'].forEach(f => assert.ok(!/localStorage|save\(|fetch\(|supabase/.test(E[f].toString()), f + ' : aucune ecriture'));
+  allowed.push('bilanEntrainement', 'performanceMuscles', 'dureeProgramme', 'chiffre', 'lectureSeanceV4', 'historiqueMemePlage');
+  ['bilanEntrainement', 'performanceMuscles', 'dureeProgramme', 'chiffre', 'lectureSeanceV4', 'historiqueMemePlage'].forEach(f => assert.ok(!/localStorage|save\(|fetch\(|supabase/.test(E[f].toString()), f + ' : aucune ecriture'));
   // 0.18.0 : propositions d'adaptation. propositionsAdaptation et appliquerProposition sont PURES (objet neuf, entrees intactes :
   // tests/propositions.test.js) ; appliquerProposition n'est appelee que par decisionCoach(), au clic « Accepter ».
   allowed.push('propositionsAdaptation', 'appliquerProposition', 'enregistrerDecision', 'chargeCibleActive');

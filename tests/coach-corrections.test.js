@@ -33,5 +33,36 @@ t('A : serie retiree du programme -> jamais de conseil sur cette serie (V4) ; V1
   const h = CE.historiqueExercice(CE.normaliserSeances([S(0, 1, '8-12', 30, [10, 10, 9, 9])], {}), EX), o = { fourchette: '8-12', seriesPrevues: 2, exercice: EX, aujourdhui: J(3) };
   const c = CE.conseilProgression(h, { ...o, seriesDuProgramme: true }); assert.strictEqual(c.action, 'ajouter_rep'); assert.ok(c.serie <= 2, 'serie ' + c.serie); assert.strictEqual(CE.conseilProgression(h, o).serie, 4);
 });
+
+// ── Lot B : ce que l'utilisateur lit vraiment (fonctions d'index.html) ──
+const fs = require('fs'), vm = require('vm'), SRC = fs.readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+const fn = sig => { const i = SRC.indexOf(sig); assert.ok(i > 0, sig); let d = 0; for (let p = SRC.indexOf('{', SRC.indexOf(')', i)); p < SRC.length; p++) { if (SRC[p] === '{') d++; if (SRC[p] === '}' && --d === 0) return SRC.slice(i, p + 1); } };
+const ui = { console, window: { TatankaArbitre: ARB }, TATANKA_ENV: { coach: { coachGlobal: true, sansDeplacements: true } }, cleExercice: x => x, optionsMuscles: () => ({}), _coachOptions: () => ({ coachGlobal: true }), pluriel1: (k, m) => k + ' ' + m };
+vm.createContext(ui); vm.runInContext(['function avecCoachGlobal(', 'function voixV4(', 'function conseilFatigueSeance(', 'function enteteAccueil(', 'function coachConseilAffichage('].map(fn).join('\n'), ui);
+const noms = ['Développé couché haltères', 'Rowing machine dos haut', 'Leg extension machine', 'Curl barre EZ', 'Extension triceps overhead câble'];
+const seance = (k, w, reps) => ({ id: Date.parse(J(k) + 'T18:00:00Z'), date: J(k), routineId: 1, routineName: 'R1', exercises: noms.map(x => ({ name: x, repsTarget: '8-12', rest: 90, sets: reps.map((q, i) => ({ weight: String(w), reps: String(q), rir: String([2, 1, 1][i]), rirSaisi: true, done: true })) })) });
+const rt5 = [{ id: 1, name: 'R1', exercises: noms.map(x => ({ name: x, sets: 3, repsTarget: '8-12', rest: 90 })) }], suite = l => l.map((r, i) => seance(i * 4, 40, r));
+const complet = (ses, k, fat) => { const d = { sessions: ses, routines: rt5, decisions: null, fatigue: fat }; return ui.avecCoachGlobal(CE, CE.propositionsAdaptation(d, { v4: true, sansDeplacements: true, maintenant: J(k) }), d); };
+const fiche = (k, v) => { const f = { _repondu: {} }; CE.FATIGUE_CRITERES.forEach(c => { f[c.cle] = v; f._repondu[c.cle] = J(k); }); return f; };
+t('B : fatigue generale -> accueil et seance disent la meme chose, aucune charge a valider', () => {
+  const r = complet(suite([[10, 10, 10], [10, 10, 11], [10, 11, 11], [11, 11, 11], [10, 10, 10], [9, 9, 9], [8, 8, 8]]), 25); assert.strictEqual(r.global.statut, 'fatigue'); assert.strictEqual(r.propositions.length, 0);
+  noms.forEach(x => { const m = ui.conseilFatigueSeance(CE, r, x, '8-12').msg; assert.ok(/garde 40 kg, sans chercher de répétition en plus/.test(m) && !/vise \d+ rep/.test(m), m); });
+  assert.strictEqual(ui.conseilFatigueSeance(CE, r, noms[0], '8-12', 42.5), null, 'une charge deja acceptee reste affichee');
+});
+t('B : fatigue declaree -> meme consigne partout, aucune hausse proposee', () => {
+  const s = suite([[10, 10, 10], [10, 10, 11], [10, 11, 11], [11, 11, 11], [11, 11, 12], [11, 12, 12], [12, 12, 12]]); s.unshift(seance(-10, 42.5, [8, 8, 8]));
+  const sans = complet(s, 25), avec = complet(s, 25, fiche(25, 3)); assert.ok(sans.propositions.some(p => p.apres.charge > p.avant.charge), 'hausse attendue sans fatigue'); assert.strictEqual(avec.propositions.length, 0);
+  assert.ok(/récupère d'abord/.test(avec.global.message) && /Garde tes charges/.test(avec.global.detail)); assert.ok(/Fatigue élevée déclarée : garde 40 kg/.test(ui.conseilFatigueSeance(CE, avec, noms[0], '8-12').msg)); assert.strictEqual(ui.conseilFatigueSeance(CE, sans, noms[0], '8-12'), null);
+  assert.ok(/sans forcer/.test(ui.enteteAccueil({ ...avec.global, statut: 'essai' }, { charges: [] }).texte));
+});
+t('B : « progression normale » seulement quand l exercice progresse', () => {
+  const c = l => complet(suite(l), (l.length - 1) * 4 + 1).v4.exercices[0].conseil;
+  assert.ok(/progression normale/.test(c([[9, 9, 9], [9, 9, 10], [9, 10, 10], [10, 10, 10]]))); assert.ok(/sans progrès pour l'instant/.test(c([[10, 10, 10], [10, 10, 10], [10, 10, 10], [10, 10, 10]]))); assert.ok(/légère baisse/.test(c([[10, 10, 10], [10, 10, 10], [10, 10, 10], [9, 9, 9]])));
+});
+t('B : « RIR faible » seulement si la V4 juge l effort trop dur ; V1 inchangee ; texte de l essai exact', () => {
+  const c = { action: 'ajouter_rep', serie: 3, reps: 11, charge: 40, rir: { note: 'prudence' }, fourchette: { min: 8, max: 12 } };
+  assert.ok(!/RIR faible/.test(ui.coachConseilAffichage(c, { v4: true, effort: 'conforme' }).msg)); assert.ok(/RIR faible/.test(ui.coachConseilAffichage(c, { v4: true, effort: 'difficile' }).msg)); assert.ok(/RIR faible/.test(ui.coachConseilAffichage(c).msg));
+  assert.ok(!/Aucune autre modification/.test(fs.readFileSync(require('path').join(__dirname, '..', 'coach-arbitre.js'), 'utf8')));
+});
 module.exports = { t, S, R, J, v4, EX };
 process.on('exit', () => { console.log('\n' + ok + '/' + n + ' tests passes'); if (ok !== n) process.exitCode = 1; });

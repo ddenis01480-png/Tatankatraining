@@ -181,7 +181,7 @@
       if (d.statut === "acceptee") { o.bilan = bilanDecision(CE, ctx, d); o.texte = texteBilan(o.bilan); o.conseilAnnuler = o.bilan.statut === "sans_effet" || o.bilan.statut === "defavorable"; }
       return o; }).sort(function (a, b) { return String(b.le).localeCompare(String(a.le)) || (a.id < b.id ? -1 : 1); });
     var echoue = function (type, exercice) { return suivi.some(function (s) { return s.type === type && s.decision.exercice === exercice && (s.statut === "annulee" || s.conseilAnnuler); }); };
-    var res = { version: VERSION, aujourdhui: aujourdhui, statut: null, message: "", detail: "", muscles: muscles, proposition: null, suivi: suivi, fatigueGenerale: !!generale, chargesEnPause: !!generale };
+    var res = { version: VERSION, aujourdhui: aujourdhui, statut: null, message: "", detail: "", muscles: muscles, proposition: null, suivi: suivi, fatigueGenerale: !!generale, fatigueDeclaree: fatigueDeclaree, chargesEnPause: !!generale || fatigueDeclaree };
     var fin = function (statut, message, detail) { res.statut = statut; res.message = message; res.detail = detail || ""; return res; };
 
     var lisibles = muscles.filter(function (m) { return m.compte; }), enHausse = muscles.filter(function (m) { return m.verdict === "progresse"; });
@@ -196,7 +196,7 @@
     // 2. Essai en cours : on attend.
     var enCours = suivi.filter(function (s) { if (s.statut !== "acceptee") return false; var d = s.decision; return apresS(d.type === "remplacer_exercice" ? d.apres.exercice : d.exercice, d.le, CE.plageDecision(d, ctx.groupes)) < REGLES.ESSAI_SEANCES; })[0];
     if (enCours) { var ne = apresS(enCours.type === "remplacer_exercice" ? enCours.decision.apres.exercice : enCours.decision.exercice, enCours.le, CE.plageDecision(enCours.decision, ctx.groupes));
-      return fin("essai", "Changement en cours d'essai : " + enCours.titre + ".", "Séance " + ne + " sur " + REGLES.ESSAI_SEANCES + " faite. Aucune autre modification d'ici là."); }
+      return fin("essai", "Changement en cours d'essai : " + enCours.titre + ".", "Séance " + ne + " sur " + REGLES.ESSAI_SEANCES + " faite. Aucun autre changement de programme d'ici là."); }
 
     // Muscles laisses tranquilles : refus recent, ou changement de volume de moins de 28 jours.
     var calme = {};
@@ -326,13 +326,14 @@
       surveille.push(S.g.nom + " stable : aucun changement utile sans toucher au volume ou à la durée");
     }
 
+    var arretes = muscles.filter(function (m) { return m.verdict === "stagne" || m.verdict === "regresse"; }); // securite : jamais « tout va bien » dans ce cas
+    // Fatigue declaree : passe avant « pousse un peu plus » et avant les details, et dit la meme chose que la seance.
+    if (fatigueDeclaree) return fin("surveiller", "Ne change rien, récupère d'abord.", "Tu as déclaré une fatigue élevée (" + fat.score + "/" + fat.max + ")" + (arretes.length || surveille.length ? "." : ", mais tes performances tiennent.") + " Garde tes charges, sans chercher de répétition en plus." + (surveille.length ? " À surveiller : " + surveille[0] + "." : ""));
     if (effort.length) return fin("effort", "Pousse un peu plus sur " + effort.slice(0, 2).join(" et ") + ".", "Résultats stables avec plus de marge que prévu : ton programme n'est pas en cause. Vise le RIR prévu sur chaque série." + (surveille.length ? " À surveiller : " + surveille[0] + "." : ""));
     if (surveille.length) return fin("surveiller", "Rien à changer, je surveille.", surveille.slice(0, 2).join(". ") + ".");
-    var arretes = muscles.filter(function (m) { return m.verdict === "stagne" || m.verdict === "regresse"; }); // securite : jamais « tout va bien » dans ce cas
     if (arretes.length) return fin("surveiller", "Rien à changer, je surveille.", arretes.map(function (m) { return m.libelle + " " + m.texteVerdict; }).join(", ") + " : le coach suit d'abord la charge de ces exercices.");
     var aVoir = muscles.filter(function (m) { return m.verdict === "a_surveiller"; });
     if (aVoir.length) return fin("surveiller", "Rien à changer, je surveille.", aVoir.slice(0, 3).map(function (m) { return m.libelle; }).join(", ") + " : résultats irréguliers, à confirmer sur les prochaines séances.");
-    if (fatigueDeclaree) return fin("surveiller", "Ne change rien, récupère d'abord.", "Tu as déclaré une fatigue élevée (" + fat.score + "/" + fat.max + "), mais tes performances tiennent.");
     return fin("programme_ok", "Ton programme fonctionne, continue.", enHausse.length + " muscle" + (enHausse.length > 1 ? "s progressent" : " progresse") + ", aucun en retard.");
   }
 
