@@ -372,6 +372,8 @@
     for (var s = 0; s < stags.length; s++) {
       var S = stags[s], M = parM[S.m], tout = M.verdict === "stagne";
       if (calme[S.m]) { surveille.push(S.g.nom + " stable, " + (calme[S.m] === "refus" ? "tu as préféré ne rien changer pour l'instant" : "changement récent à laisser agir")); continue; }
+      // Lecture a cheval sur un changement de volume accepte : elle melange l'avant et l'apres (baisse puis reprise = plat en moyenne), on attend.
+      if (suivi.some(function (s) { var d = s.decision; return s.statut === "acceptee" && VOLUME.indexOf(d.type) >= 0 && !s.conseilAnnuler && (d.muscle === S.m || d.muscleDonneur === S.m) && jour(d.le) > S.bloc.lecture; })) { surveille.push(S.g.nom + " stable, changement récent à laisser agir"); continue; }
       if (S.effort === "facile") { effort.push(S.g.nom); continue; }
       // Bloque avec un volume au-dessus de la normale : la cause probable est le volume, pas la fourchette. La regle de surcharge (baisse confirmee) decide.
       if (M.stimulation === "surcharge") { surveille.push(S.g.nom + " n'avance plus et le volume de ce muscle a augmenté : j'attends confirmation avant de changer quoi que ce soit"); continue; }

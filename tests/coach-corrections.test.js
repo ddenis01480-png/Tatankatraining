@@ -107,6 +107,7 @@ const finDe = l => Math.round((Date.parse(l[l.length - 1].date) - Date.parse(J(0
 t('1 : trois seances identiques de suite ne suffisent plus ; pause de 3 semaines : le recul repart a zero', () => {
   assert.strictEqual(etatDe(rythme(2, 2, () => [[10, 10, 10], [2, 1, 1]])).e.etat, 'stable');
   const l = rythme(2, 4, () => [[10, 10, 10], [2, 1, 1]]).concat(rythme(2, 3, () => [[9, 9, 9], [2, 1, 1]]).map(s => S(finDe([s]) + 50, 1, '8-12', 30, [9, 9, 9], [2, 1, 1]))), e = etatDe(l).e; assert.ok(!e.blocage && !e.baisseLente); });
+t('1 : arret complet de 10 jours -> le recul repart a zero', () => { const p = [], base = rythme(2, 8, () => [[10, 10, 10], [2, 1, 1]]); base.forEach(s => { const j = finDe([s]); p.push(S(j > 28 ? j + 7 : j, 1, '8-12', 30, [10, 10, 10], [2, 1, 1])); }); const e = etatDe(p).e; assert.ok(!e.blocage, JSON.stringify(e.blocage)); assert.ok(etatDe(base).e.blocage); });
 t('1 : fatigue declaree -> des resultats plats ne sont pas une stagnation ; s arreter plus tot (RIR en hausse) n est pas une baisse', () => {
   const l = rythme(2, 7, i => [[10, 10, 10 - i % 2], [2, 1, 1]]), f = fiche(finDe(l), 3), r = etatDe(l, { fatigue: f }); assert.ok(!r.e.blocage); assert.notStrictEqual(r.g.muscles.find(m => m.muscle === 'Pectoraux').verdict, 'stagne'); assert.strictEqual(r.g.proposition, null);
   const p = etatDe(rythme(2, 7, (i, s) => { const x = Math.floor(s / 3); return [[11 - x, 11 - x, 11 - x], [1 + x, 1 + x, 1 + x]]; })); assert.ok(!p.e.baisseLente, JSON.stringify(p.e.baisseLente)); });
