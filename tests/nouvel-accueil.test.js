@@ -53,7 +53,7 @@ t('V4 eteinte ou coach absent : accueil d origine ; panne : repli sur l accueil 
 });
 t('accueil d origine : code strictement identique a la production', () => {
   const { execSync } = require('child_process'); let base; try { base = execSync('git show cb08cb0:index.html', { cwd: R, maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] }).toString(); } catch (e) { console.log('     (reference absente, ignore)'); return; }
-  const f = s => { const i = s.indexOf('function HomeTab('); return s.slice(i, s.indexOf('\n}\n', i)); }; const net = s => s.replace('},a); },0));', '},0); },0));'); // seule difference admise : correctif du tonnage (branche separee)
+  const f = s => { const i = s.indexOf('function HomeTab('); return s.slice(i, s.indexOf('\n}\n', i)); }; const net = s => s.replace(/\},_aLeCoach\(\)\?0:a\); \},0\)\);[^\n]*/, '},a); },0));'); // seule difference admise : tonnage corrige pour les comptes qui ont le coach, inchange pour les autres
   assert.strictEqual(net(f(SRC)), net(f(base))); const g = s => { const i = s.indexOf('function CoachPropositions('); return s.slice(i, s.indexOf('function HomeTab(')); }; assert.strictEqual(g(SRC), g(base));
 });
 t('Tatanka : choix enregistre par compte, exporte, jamais ecrase par un import ; carte unique et memes couleurs que l ajout d exercice', () => {
