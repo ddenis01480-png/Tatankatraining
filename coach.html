@@ -3926,6 +3926,28 @@ const AC = {
   h2: { margin: 0, fontSize: 20, fontWeight: 900, color: "#f4efec" }
 };
 const STYLE_AC = <style>{".ac-ecran button{font-family:inherit}.ac-ecran button:disabled{opacity:.5}"}</style>;
+// Barre d'onglets unique : la meme sur toutes les pages (« muscles » s'ouvre depuis l'accueil, « sns » est la page Bilan).
+const ONGLETS = [
+  ["home", "Accueil", "M4 11l8-7 8 7v9h-5v-6H9v6H4z"],
+  ["routines", "Routines", "M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"],
+  ["session", "Séance", "M3 9v6M6 6v12M18 6v12M21 9v6M6 12h12"],
+  ["progress", "Progrès", "M3 17l6-6 4 4 8-8M15 7h6v6"],
+  ["bilan", "Bilan", "M5 20v-7M12 20V4M19 20v-11"],
+  ["supps", "Suppl.", "M8.5 20.5a5 5 0 0 1-7-7l7-7a5 5 0 0 1 7 7zM5 10l7 7"]
+];
+function BarreOnglets({ tab, setTab, enSeance, alerteCycle }) {
+  const actuel = tab === "sns" ? "bilan" : tab === "muscles" ? "home" : tab;
+  return (
+    <nav aria-label="Navigation" style={{ display: "grid", gridTemplateColumns: "repeat(6,minmax(0,1fr))" }}>
+      {ONGLETS.map(([id, nom, trace]) => { const actif = id === actuel; return (
+        <button key={id} onClick={() => setTab(id)} aria-current={actif ? "page" : undefined} style={{ position: "relative", minHeight: 54, border: "none", background: "transparent", padding: "6px 0 4px", fontFamily: "inherit", color: actif ? "#ff8a4d" : "#b3a8a3", cursor: "pointer" }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: "block", margin: "0 auto 2px" }}><path d={trace} /></svg>
+          <span style={{ display: "block", fontSize: 11, lineHeight: 1.3, fontWeight: 700 }}>{id === "bilan" && alerteCycle ? "Bilan !" : nom}</span>
+          {id === "session" && enSeance && <span role="img" aria-label="séance en cours" style={{ position: "absolute", top: 5, left: "calc(50% + 11px)", width: 8, height: 8, background: "#00C853", borderRadius: "50%" }} />}
+        </button>); })}
+    </nav>
+  );
+}
 class RepliEcran extends React.Component {
   constructor(p) { super(p); this.state = { panne: false }; }
   static getDerivedStateFromError() { return { panne: true }; }
@@ -3951,7 +3973,7 @@ function ChoixTatanka({ onChoix }) {
       <p style={{ margin: "16px 0 0", fontSize: 13, color: "#a39a96" }}>Tu pourras changer quand tu veux dans « État musculaire ». Ce choix ne modifie que le dessin, pas ton programme ni l'analyse du coach.</p>
     </div>);
 }
-function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRoutines, onStartSession }) {
+function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRoutines, onStartSession, alerteCycle }) {
   const { CE, pret, r, decisions, setDecisions } = useCoachAccueil(sessions, routines, fatigue);
   const [message, setMessage] = useState(null), [voirSuivi, setVoirSuivi] = useState(false), [aChoisir, setAChoisir] = useState(() => !tatankaDejaChoisi());
   if (aChoisir && !currentSets) return <ChoixTatanka onChoix={x => { enregistrerTatanka(x); setAChoisir(false); window.scrollTo(0, 0); }} />; // jamais pendant une seance
@@ -3975,7 +3997,7 @@ function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRou
     </div>);
   const phrases = ["Régularité bat perfection", "Chaque séance tracée est une victoire", "Le bison avance toujours", "Ton corps se souvient de chaque effort", "Les champions se construisent dans les détails", "La discipline, la force de demain", "Pas d'excuses. Des résultats.", "Force et endurance, une question d'habitudes."];
   return (
-    <div className="ac-ecran" style={{ background: "#080808", color: "#f4efec", fontSize: 14, lineHeight: 1.45, paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 150px)" }}>
+    <div className="ac-ecran" style={{ background: "#080808", color: "#f4efec", fontSize: 14, lineHeight: 1.45, paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 156px)" }}>
       {STYLE_AC}
       <img src={window.HERO_TRAINING_SRC} alt="" style={{ width: "100%", display: "block", borderRadius: "0 0 14px 14px" }} />
       <div style={{ padding: "14px 18px 0", position: "relative" }}>
@@ -4073,21 +4095,16 @@ function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRou
             <div style={{ fontSize: 21, lineHeight: 1.2, fontWeight: 900, overflowWrap: "anywhere" }}>{suivante ? nom.court : "Crée ou charge ton programme"}</div>
             {suivante && <div style={{ fontSize: 13, color: "#c9bfba" }}>{pluriel1(suivante.exercises.length, "exercice")}{minutes ? ", environ " + minutes + " min" : ""}</div>}
           </div>
-          <button onClick={() => setTab("routines")} style={{ ...AC.bouton, minHeight: 44, padding: "0 14px", background: "transparent", borderColor: "#5a2b1c", color: "#ffb08a" }}>Routines</button>
         </div>
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-          {[[String(sem.seances), sem.seances > 1 ? "séances, 7 j" : "séance, 7 j"], [tonnageTexte(sem.tonnage), "soulevées, 7 j"], [fat.scoreCourt, "fatigue"]].map(x => <div key={x[1]} style={{ ...AC.carte, flex: 1, borderRadius: 12, padding: "10px 12px" }}><div style={{ fontSize: x[0].length > 6 ? 15 : 18, lineHeight: 1.45, fontWeight: 900 }}>{x[0]}</div><div style={{ fontSize: 12, color: "#b3a8a3" }}>{x[1]}</div></div>)}
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 10 }}>
-          {[["Bilan et cycle", "bilan"], ["Fatigue", "sns"], ["Historique", "session"], ["Suppléments", "supps"]].map(x => <button key={x[0]} onClick={() => setTab(x[1])} style={{ ...AC.bouton, textAlign: "left", padding: "0 14px" }}>{x[0]}</button>)}
+          {[[String(sem.seances), sem.seances > 1 ? "séances, 7 j" : "séance, 7 j"], [tonnageTexte(sem.tonnage), "soulevées, 7 j"]].map(x => <div key={x[1]} style={{ ...AC.carte, flex: 1, borderRadius: 12, padding: "10px 12px" }}><div style={{ fontSize: x[0].length > 6 ? 15 : 18, lineHeight: 1.45, fontWeight: 900 }}>{x[0]}</div><div style={{ fontSize: 12, color: "#b3a8a3" }}>{x[1]}</div></div>)}
+          <button onClick={() => setTab("bilan")} aria-label={"Fatigue " + fat.scoreCourt + ", ouvrir le bilan"} style={{ ...AC.carte, flex: 1, borderRadius: 12, padding: "10px 12px", borderColor: "#5a2b1c", color: "#f4efec", textAlign: "left", lineHeight: 1.45, cursor: "pointer" }}><div style={{ fontSize: fat.scoreCourt.length > 6 ? 15 : 18, lineHeight: 1.45, fontWeight: 900 }}>{fat.scoreCourt}</div><div style={{ fontSize: 12, color: "#ffb08a" }}>fatigue ›</div></button>
         </div>
         <p style={{ margin: "16px 0 0", fontSize: 13, color: "#a39a96" }}>{serie > 0 ? pluriel1(serie, "jour") + " d'entraînement d'affilée. " : ""}{phrases[new Date(maintenant).getDate() % phrases.length]}</p>
       </div>
       <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, boxSizing: "border-box", zIndex: 40, background: "#0b0908", borderTop: "1px solid #2b2320", padding: "10px 14px env(safe-area-inset-bottom, 0px)" }}>
         <button onClick={demarrer} style={{ width: "100%", minHeight: 52, border: "none", borderRadius: 14, background: "linear-gradient(135deg,#ff6600,#e63200)", color: "#140500", fontSize: 17, fontWeight: 900, cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 12px" }}>{enCours ? "Reprendre la séance" : suivante ? "Démarrer " + nom.court : "Choisir une routine"}</button>
-        <nav style={{ display: "grid", gridTemplateColumns: "repeat(5,minmax(0,1fr))" }}>
-          {[["Accueil", "home"], ["Routines", "routines"], ["Séance", "session"], ["Progrès", "progress"], ["Bilan", "bilan"]].map(x => <button key={x[1]} onClick={() => setTab(x[1])} aria-current={x[1] === "home" ? "page" : undefined} style={{ minHeight: 48, border: "none", background: "transparent", padding: 0, fontSize: 12, fontWeight: 700, color: x[1] === "home" ? "#ff8a4d" : "#b3a8a3", cursor: "pointer" }}>{x[0]}</button>)}
-        </nav>
+        <BarreOnglets tab="home" setTab={setTab} enSeance={!!currentSets} alerteCycle={alerteCycle} />
       </div>
     </div>
   );
@@ -5133,15 +5150,6 @@ function exportData() {
   // Décharge : suggérée toutes les 5 semaines (semaines 5, 10, 15)
   const dechargeAlert = weeksElapsed > 0 && weeksElapsed % 5 === 0 && weeksElapsed < 16;
 
-  const tabs = [
-    { id: "home",     label: "ACCUEIL" },
-    { id: "routines", label: "ROUTINES" },
-    { id: "session",  label: "SEANCE" },
-    { id: "progress", label: "PROG." },
-    { id: "bilan",    label: "BILAN" },
-    { id: "supps",    label: "SUPP." },
-  ];
-
   return (
     <div style={{ background: "#080808", minHeight: "100vh", color: "#fff", fontFamily: "-apple-system,BlinkMacSystemFont,system-ui,sans-serif", maxWidth: 480, margin: "0 auto" }}>
 
@@ -5258,7 +5266,7 @@ function exportData() {
 
       <div>
         {(tab === "home" || (tab === "muscles" && !accueilCoachActif())) && (() => { const actuel = <HomeTab sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} />;
-          return accueilCoachActif() ? <RepliEcran repli={actuel}><AccueilCoach sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} /></RepliEcran> : actuel; })()}
+          return accueilCoachActif() ? <RepliEcran repli={actuel}><AccueilCoach sessions={sessions} currentSets={currentSets} setTab={setTab} fatigue={fatigue} routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} alerteCycle={cycleAlert} /></RepliEcran> : actuel; })()}
         {tab === "muscles" && accueilCoachActif() && <RepliEcran repli={<div style={{ padding: 24, color: "#c9bfba" }}>Cette page n'a pas pu s'afficher. Tes données sont intactes. <button onClick={() => setTab("home")} style={AC.lien}>Retour à l'accueil</button></div>}><EtatMusculaire sessions={sessions} routines={routines} setRoutines={setRoutines} fatigue={fatigue} setTab={setTab} /></RepliEcran>}
         {tab === "routines" && <RoutinesTab routines={routines} setRoutines={setRoutines} onStartSession={handleStartSession} view={routineView} setView={setRoutineView} editing={routineEditing} setEditing={setRoutineEditing} />}
         {tab === "session"  && <SessionTab sessions={sessions} setSessions={setSessions} activeRoutine={activeRoutine} setActiveRoutine={setActiveRoutine} routines={routines} setRoutines={setRoutines} fatigue={fatigue} currentSets={currentSets} setCurrentSets={setCurrentSets} sessionRecovered={sessionRecovered} setSessionRecovered={setSessionRecovered} setTab={setTab} restSec={restSec} setRestSec={setRestSec} restTarget={restTarget} setRestTarget={setRestTarget} timerOn={timerOn} setTimerOn={setTimerOn} timerDone={timerDone} setTimerDone={setTimerDone} seanceStartTime={seanceStartTime} setSeanceStartTime={setSeanceStartTime} seanceElapsed={seanceElapsed} setSeanceElapsed={setSeanceElapsed} lastSetInfo={lastSetInfo} startTimer={startTimer} stopTimer={stopTimer} playBeeps={playBeeps} exporter={exportData} />}
@@ -5268,14 +5276,9 @@ function exportData() {
         {tab === "sns"     && (window._isPremium && window._isPremium() ? <BilanTab fatigue={fatigue} setFatigue={setFatigue} sessions={sessions} /> : <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"60px 24px",textAlign:"center"}}><div style={{fontSize:48,marginBottom:16}}>🔒</div><div style={{fontSize:16,fontWeight:700,color:"#fff",marginBottom:8}}>Score SNS</div><div style={{fontSize:13,color:"#666",marginBottom:24}}>Fonctionnalité Premium</div><div style={{display:"flex",flexDirection:"column",gap:10,alignItems:"center"}}><div style={{display:"flex",gap:8}}><button onClick={() => window.startCheckout('monthly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>4,99€/mois</button><button onClick={() => window.startCheckout('yearly')} style={{background:"#c0392b",border:"none",color:"#fff",borderRadius:10,padding:"14px 20px",fontSize:13,fontWeight:700,cursor:"pointer"}}>39,99€/an</button></div><div style={{fontSize:11,color:"#888"}}>ou <span onClick={() => window.startPackCheckout('monthly')} style={{color:"#ff4c00",fontWeight:700,cursor:"pointer",textDecoration:"underline"}}>débloquer les 3 apps (Pack 9,99€/mois)</span></div></div></div>)}
       </div>
 
-      <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, background: "#0a0a0a", borderTop: "1px solid #1a1a1a", display: tab === "home" ? "none" : "flex" }}>
-        {tabs.map(t => { const actif = tab === t.id || (t.id === "bilan" && tab === "sns"); return ( // « sns » (raccourci Fatigue) ouvre la page Bilan
-          <button key={t.id} onClick={() => setTab(t.id)} style={{ flex: 1, padding: "10px 0 12px", background: "none", border: "none", color: actif ? "#ff6600" : "#333", cursor: "pointer", borderTop: actif ? "2px solid #ff6600" : "2px solid transparent", position: "relative" }}>
-            <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: "0.06em", fontFamily: "monospace" }}>{t.id === "bilan" && cycleAlert ? "BILAN !" : t.id === "session" && currentSets ? "SÉANCE ●" : t.label}</div>
-            {t.id === "session" && currentSets && <span style={{ position: "absolute", top: 6, right: "calc(50% - 14px)", width: 6, height: 6, background: "#00C853", borderRadius: "50%", display: "block" }} />}
-          </button>
-        ); })}
-      </div>
+      {tab !== "home" && <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, boxSizing: "border-box", background: "#0b0908", borderTop: "1px solid #2b2320", padding: "0 14px env(safe-area-inset-bottom, 0px)" }}>
+        <BarreOnglets tab={tab} setTab={setTab} enSeance={!!currentSets} alerteCycle={cycleAlert} />
+      </div>}
     </div>
   );
 }
