@@ -4584,13 +4584,9 @@ function AccueilCoach({ sessions, currentSets, setTab, fatigue, routines, setRou
   return (
     <div className="ac-ecran" style={{ background: "#080808", color: "#f4efec", fontSize: 14, lineHeight: 1.45, paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 150px)" }}>
       {STYLE_AC}
-      <div style={{ position: "relative", height: 210, overflow: "hidden" }}>
-        <img src={window.HERO_TRAINING_SRC} alt="" style={{ position: "absolute", left: "-6%", top: -12, width: "112%", height: 327, objectFit: "cover", objectPosition: "top" }} />
-        <div style={{ position: "absolute", inset: 0, background: "linear-gradient(180deg,rgba(8,8,8,0) 40%,#080808 86%)" }} />
-        <div style={{ position: "absolute", left: 18, top: 14, fontSize: 12, color: "#d8cdc8" }}>{new Date(maintenant).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}</div>
-      </div>
-      <div style={{ padding: "0 18px", marginTop: -40, position: "relative" }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: "#d9a75c" }}>Analyse du coach</div>
+      <img src={window.HERO_TRAINING_SRC} alt="" style={{ width: "100%", display: "block", borderRadius: "0 0 14px 14px" }} />
+      <div style={{ padding: "14px 18px 0", position: "relative" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}><span style={{ fontWeight: 700, color: "#d9a75c" }}>Analyse du coach</span><span style={{ color: "#a39a96" }}>{new Date(maintenant).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" })}</span></div>
         <h1 style={{ margin: "6px 0 0", fontSize: 30, lineHeight: 1.1, fontWeight: 900, letterSpacing: "-.02em" }}>{E ? E.titre : "J'analyse tes séances…"}</h1>
         <p style={{ margin: "8px 0 0", fontSize: 15, color: "#c9bfba" }}>{E ? E.texte : "Un instant."}</p>
         {message && <div role="status" style={{ marginTop: 12, fontSize: 13, color: message.ok ? "#4CAF50" : "#FFC107" }}>{message.texte}</div>}
