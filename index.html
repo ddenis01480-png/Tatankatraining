@@ -5145,7 +5145,6 @@ function exportData() {
     { id: "progress", label: "PROG." },
     { id: "bilan",    label: "BILAN" },
     { id: "supps",    label: "SUPP." },
-    { id: "sns",      label: "SNS" },
   ];
 
   return (
@@ -5275,12 +5274,12 @@ function exportData() {
       </div>
 
       <div style={{ position: "fixed", bottom: 0, left: "50%", transform: "translateX(-50%)", width: "100%", maxWidth: 480, background: "#0a0a0a", borderTop: "1px solid #1a1a1a", display: tab === "home" ? "none" : "flex" }}>
-        {tabs.map(t => (
-          <button key={t.id} onClick={() => setTab(t.id)} style={{ flex: 1, padding: "10px 0 12px", background: "none", border: "none", color: tab === t.id ? "#ff6600" : "#333", cursor: "pointer", borderTop: tab === t.id ? "2px solid #ff6600" : "2px solid transparent", position: "relative" }}>
+        {tabs.map(t => { const actif = tab === t.id || (t.id === "bilan" && tab === "sns"); return ( // « sns » (raccourci Fatigue) ouvre la page Bilan
+          <button key={t.id} onClick={() => setTab(t.id)} style={{ flex: 1, padding: "10px 0 12px", background: "none", border: "none", color: actif ? "#ff6600" : "#333", cursor: "pointer", borderTop: actif ? "2px solid #ff6600" : "2px solid transparent", position: "relative" }}>
             <div style={{ fontSize: 8, fontWeight: 700, letterSpacing: "0.06em", fontFamily: "monospace" }}>{t.id === "bilan" && cycleAlert ? "BILAN !" : t.id === "session" && currentSets ? "SÉANCE ●" : t.label}</div>
             {t.id === "session" && currentSets && <span style={{ position: "absolute", top: 6, right: "calc(50% - 14px)", width: 6, height: 6, background: "#00C853", borderRadius: "50%", display: "block" }} />}
           </button>
-        ))}
+        ); })}
       </div>
     </div>
   );
