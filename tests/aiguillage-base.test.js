@@ -45,10 +45,12 @@ t('toute autre adresse : aucune base', () => {
     .forEach(h => { const e = E.preparer(loc(h)); assert.ok(!e.autorise && !e.config, h); assert.ok(!E.compteAutorise(e, DAVID) && !E.coachPour(e, DAVID), h); });
   assert.ok(!E.preparer(null).autorise);
 });
-t('Beta (beta-closed) : base de PRODUCTION, Coach pour tous les comptes, Coach V4 actif par defaut ; Preview beta-maj : base de test', () => {
+t('Beta (beta-closed) : base de PRODUCTION, Coach V4 pour les 3 testeurs actifs seulement, actif par defaut ; Preview beta-maj : base de test', () => {
   const b = E.preparer(loc('https://tatankatraining-git-beta-closed-ddenis01480-1492s-projects.vercel.app/'));
   assert.ok(b.autorise && b.production && b.config.url.includes(PROD_REF) && b.coachV4ParDefaut === true);
-  ['testeur-1', DAVID].forEach(u => assert.ok(E.coachPour(b, u) && E.compteAutorise(b, u), u));
+  assert.strictEqual(E.COMPTES_COACH_BETA.length, 3); E.COMPTES_COACH_BETA.forEach(u => assert.ok(E.coachPour(b, u) && E.compteAutorise(b, u), u));
+  ['testeur-1', DAVID, 'bfa5eb29-1c7c-47a7-8ae3-db51fcc5fc6e'].forEach(u => assert.ok(!E.coachPour(b, u), u));
+  E.COMPTES_COACH_BETA.forEach(u => assert.ok(!E.coachPour(E.preparer(loc('https://tatankatraining.vercel.app/')), u), 'un testeur n a pas le coach en production'));
   assert.ok(!E.coachPour(b, '') && !E.coachPour(b, null));
   const p = E.preparer(loc('https://tatankatraining-git-beta-maj-ddenis01480-1492s-projects.vercel.app/'));
   assert.ok(p.autorise && !p.production && p.config.url.includes(TEST_REF) && !JSON.stringify(p).includes(PROD_REF) && p.coachV4ParDefaut === true);
