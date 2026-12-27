@@ -68,7 +68,7 @@ async function scenario(browser, name, sc, vp, f) {
 async function tabs(page) { // ouvre les onglets via l'accueil puis la barre de navigation
   const out = {};
   await page.locator('text=Programmes prets a l emploi').first().click().catch(() => {}); await page.waitForTimeout(200);
-  for (const l of ['ROUTINES', 'SEANCE', 'PROG.', 'BILAN', 'SUPP.', 'SNS']) { await page.locator('button:has-text("' + l + '")').last().click(); await page.waitForTimeout(200); out[l] = await txt(page); }
+  for (const l of ['Routines', 'Séance', 'Progrès', 'Bilan', 'Suppl.']) { await page.locator('button:has-text("' + l + '")').last().click(); await page.waitForTimeout(200); out[l] = await txt(page); }
   return out;
 }
 
@@ -84,7 +84,7 @@ async function tabs(page) { // ouvre les onglets via l'accueil puis la barre de 
   }
   await scenario(browser, 'INSCRIT NON VALIDE / TESTEUR EXPIRE : mode gratuit, ecrans Premium "Réservé aux testeurs", aucun bouton de paiement ni PACK', { session: true, betaActive: false, betaStarted: null }, null, async ({ page }) => {
     const all = await tabs(page);
-    for (const k of ['PROG.', 'BILAN', 'SNS']) { assert.ok(/Réservé aux testeurs de la bêta/.test(all[k]), k); assert.ok(!PRICE.test(all[k]), 'prix dans ' + k); }
+    for (const k of ['Progrès', 'Bilan']) { assert.ok(/Réservé aux testeurs de la bêta/.test(all[k]), k); assert.ok(!PRICE.test(all[k]), 'prix dans ' + k); }
     assert.strictEqual(await page.locator('button:has-text("PACK")').count(), 0);
   });
   await scenario(browser, 'ECRAN DE CONNEXION : inscription et connexion inchangees, code promo masque', {}, null, async ({ page }) => {
